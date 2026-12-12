@@ -5,6 +5,7 @@ import {
   monthKeyOf,
   monthStart,
   nextMonthStart,
+  shiftMonthKey,
   toDateKey,
 } from '../dates';
 
@@ -20,6 +21,13 @@ describe('date keys', () => {
     expect(monthStart('2026-02')).toBe('2026-02-01');
     expect(nextMonthStart('2026-02')).toBe('2026-03-01');
     expect(nextMonthStart('2026-12')).toBe('2027-01-01');
+  });
+
+  it('shifts month keys across year boundaries', () => {
+    expect(shiftMonthKey('2026-01', -1)).toBe('2025-12');
+    expect(shiftMonthKey('2026-12', 1)).toBe('2027-01');
+    expect(shiftMonthKey('2026-03', -3)).toBe('2025-12');
+    expect(shiftMonthKey('2026-03', 0)).toBe('2026-03');
   });
 
   it('round-trips calendar keys through local dates', () => {

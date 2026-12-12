@@ -38,6 +38,12 @@ export function nextMonthStart(monthKey: string): string {
   return `${nextYear}-${String(nextMonth).padStart(2, '0')}-01`;
 }
 
+/** Shifts a "YYYY-MM" month key by `delta` months (e.g. -1 or +1). */
+export function shiftMonthKey(monthKey: string, delta: number): string {
+  const [year, month] = monthKey.split('-').map(Number);
+  return monthKeyOf(new Date(year, month - 1 + delta, 1));
+}
+
 /** Converts a "YYYY-MM-DD" key into a local Date at midnight (no UTC shift). */
 export function dateKeyToDate(dateKey: string): Date {
   const [year, month, day] = dateKey.split('-').map(Number);

@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 
+import { extractLastGrapheme } from '@/features/categories/emoji';
 import type { CategoryInput } from '@/features/categories/repository';
 import { colors, radius, spacing, typography } from '@/ui/theme';
 
@@ -63,14 +64,13 @@ export function CategoryForm({
 }: CategoryFormProps) {
   const [name, setName] = useState(initial?.name ?? '');
   const [emoji, setEmoji] = useState(initial?.emoji ?? EMOJI_OPTIONS[0]);
+  const [customEmoji, setCustomEmoji] = useState(() =>
+    initial && !EMOJI_OPTIONS.includes(initial.emoji) ? initial.emoji : '',
+  );
   const [color, setColor] = useState(initial?.color ?? COLOR_OPTIONS[0]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const emojiOptions =
-    initial && !EMOJI_OPTIONS.includes(initial.emoji)
-      ? [initial.emoji, ...EMOJI_OPTIONS]
-      : EMOJI_OPTIONS;
   const colorOptions =
     initial && !COLOR_OPTIONS.includes(initial.color)
       ? [initial.color, ...COLOR_OPTIONS]
@@ -142,8 +142,8 @@ export function CategoryForm({
 
         <Text style={styles.sectionLabel}>Emoji</Text>
         <View style={styles.optionGrid}>
-          {emojiOptions.map((option) => {
-            const selected = emoji === option;
+          {EMOJI_OPTIONS.map((option) => {
+            const selected = emoji === option && !customEmoji;
 
             return (
               <Pressable
@@ -151,7 +151,10 @@ export function CategoryForm({
                 accessibilityRole="button"
                 accessibilityLabel={`Emoji ${option}`}
                 accessibilityState={{ selected }}
-                onPress={() => setEmoji(option)}
+                onPress={() => {
+                  setEmoji(option);
+                  setCustomEmoji('');
+                }}
                 style={[
                   styles.emojiOption,
                   {
@@ -165,6 +168,28 @@ export function CategoryForm({
               </Pressable>
             );
           })}
+        </View>
+        <View
+          style={[
+            styles.customEmojiRow,
+            customEmoji ? styles.customEmojiRowActive : null,
+          ]}>
+          <Text style={styles.customEmojiLabel}>Or custom emoji</Text>
+          <TextInput
+            value={customEmoji}
+            onChangeText={(value) => {
+              const next = extractLastGrapheme(value);
+              setCustomEmoji(next);
+              if (next) {
+                setEmoji(next);
+              }
+            }}
+            placeholder="😊"
+            placeholderTextColor={colors.textMuted}
+            style={styles.customEmojiInput}
+            accessibilityLabel="Custom emoji"
+            returnKeyType="done"
+          />
         </View>
 
         <Text style={styles.sectionLabel}>Color</Text>
@@ -311,6 +336,37 @@ const styles = StyleSheet.create({
   },
   emojiOptionText: {
     fontSize: 22,
+  },
+  customEmojiRow: {
+    marginTop: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
+  customEmojiRowActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  customEmojiLabel: {
+    fontSize: typography.body,
+    color: colors.text,
+  },
+  customEmojiInput: {
+    minWidth: 52,
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.sm,
+    backgroundColor: colors.background,
+    fontSize: 22,
+    textAlign: 'center',
+    color: colors.text,
   },
   colorOption: {
     width: 40,

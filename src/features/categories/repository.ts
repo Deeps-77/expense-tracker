@@ -45,12 +45,16 @@ export async function seedDefaultCategories(): Promise<void> {
     .onConflictDoNothing();
 }
 
-export async function listCategories(): Promise<Category[]> {
+export function categoriesQuery() {
   return db
     .select()
     .from(categories)
     .where(isNull(categories.deletedAt))
     .orderBy(asc(categories.sortOrder), asc(categories.name));
+}
+
+export async function listCategories(): Promise<Category[]> {
+  return categoriesQuery();
 }
 
 export async function getCategoryById(id: string): Promise<Category | null> {

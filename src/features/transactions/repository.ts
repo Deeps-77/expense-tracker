@@ -1,4 +1,16 @@
-import { and, desc, eq, gte, isNull, lt } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { randomUUID } from 'expo-crypto';
 
 import { db } from '@/db/client';
@@ -7,6 +19,11 @@ import {
   transactions,
   type Transaction,
 } from '@/db/schema';
+import {
+  escapeLikePattern,
+  type TransactionFilters,
+  type TransactionSort,
+} from '@/features/transactions/filters';
 import { monthStart, nextMonthStart } from '@/lib/dates';
 
 export interface NewTransactionInput {
@@ -82,7 +99,61 @@ export async function getTransactionById(
   return row ?? null;
 }
 
-export async function listTransactionsForMonth(monthKey: string) {
+function orderByForSort(sortBy: TransactionSort = 'date_desc') {
+  switch (sortBy) {
+    case 'date_asc':
+      return [asc(transactions.occurredOn), asc(transactions.createdAt)];
+    case 'amount_desc':
+      return [
+        desc(transactions.amountMinor),
+        desc(transactions.occurredOn),
+        desc(transactions.createdAt),
+      ];
+    case 'amount_asc':
+      return [
+        asc(transactions.amountMinor),
+        desc(transactions.occurredOn),
+        desc(transactions.createdAt),
+      ];
+    case 'date_desc':
+    default:
+      return [desc(transactions.occurredOn), desc(transactions.createdAt)];
+  }
+}
+
+/**
+ * Builds a live-queryable Drizzle select for expenses matching `filters`.
+ * Screens pass this to `useLiveQuery` so SQL stays in the repository layer.
+ */
+export function transactionsQuery(filters: TransactionFilters = {}) {
+  const conditions: SQL[] = [
+    isNull(transactions.deletedAt),
+    eq(transactions.type, 'expense'),
+  ];
+
+  if (filters.monthKey) {
+    conditions.push(gte(transactions.occurredOn, monthStart(filters.monthKey)));
+    conditions.push(
+      lt(transactions.occurredOn, nextMonthStart(filters.monthKey)),
+    );
+  }
+
+  if (filters.categoryIds && filters.categoryIds.length > 0) {
+    conditions.push(inArray(transactions.categoryId, filters.categoryIds));
+  }
+
+  const trimmedSearch = filters.search?.trim();
+  if (trimmedSearch) {
+    const pattern = `%${escapeLikePattern(trimmedSearch)}%`;
+    const searchMatch = or(
+      sql`${transactions.note} LIKE ${pattern} ESCAPE '\\'`,
+      sql`${categories.name} LIKE ${pattern} ESCAPE '\\'`,
+    );
+    if (searchMatch) {
+      conditions.push(searchMatch);
+    }
+  }
+
   return db
     .select({
       id: transactions.id,
@@ -96,15 +167,12 @@ export async function listTransactionsForMonth(monthKey: string) {
     })
     .from(transactions)
     .leftJoin(categories, eq(transactions.categoryId, categories.id))
-    .where(
-      and(
-        isNull(transactions.deletedAt),
-        eq(transactions.type, 'expense'),
-        gte(transactions.occurredOn, monthStart(monthKey)),
-        lt(transactions.occurredOn, nextMonthStart(monthKey)),
-      ),
-    )
-    .orderBy(desc(transactions.occurredOn), desc(transactions.createdAt));
+    .where(and(...conditions))
+    .orderBy(...orderByForSort(filters.sortBy));
+}
+
+export async function listTransactionsForMonth(monthKey: string) {
+  return transactionsQuery({ monthKey });
 }
 
 export type TransactionListItem = Awaited<
