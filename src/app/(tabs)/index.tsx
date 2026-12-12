@@ -283,6 +283,21 @@ export default function HomeScreen() {
 
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="Import statement"
+            onPress={() => router.push('/import-statement')}
+            style={({ pressed }) => [
+              styles.filterButton,
+              pressed && styles.filterButtonPressed,
+            ]}>
+            <Ionicons
+              name="cloud-upload-outline"
+              size={20}
+              color={colors.text}
+            />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
             accessibilityLabel="Toggle sort and scope filters"
             accessibilityState={{ expanded: filtersOpen }}
             onPress={() => setFiltersOpen((open) => !open)}

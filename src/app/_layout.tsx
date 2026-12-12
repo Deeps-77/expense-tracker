@@ -171,6 +171,17 @@ export default function RootLayout() {
             headerShadowVisible: false,
           }}
         />
+        <Stack.Screen
+          name="import-statement"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Import statement',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
       </Stack>
     </>
   );

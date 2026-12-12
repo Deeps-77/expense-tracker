@@ -195,6 +195,34 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
 
+        <Text style={styles.sectionLabel}>Data</Text>
+        <View style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Import statement"
+            onPress={() => router.push('/import-statement')}
+            style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
+            <View style={styles.rowLead}>
+              <View style={styles.iconCircle}>
+                <Ionicons
+                  name="document-text-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.label}>Import statement</Text>
+                <Text style={styles.hint}>PDF, Excel, or CSV</Text>
+              </View>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+        </View>
+
         <Text style={styles.sectionLabel}>About</Text>
         <View style={styles.card}>
           {INFO_ROWS.map((row, index) => (
