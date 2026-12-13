@@ -68,6 +68,8 @@ export default function ImportStatementScreen() {
     [selectedExpenses],
   );
 
+  const pdfDiagnostics = parsed?.pdfDiagnostics ?? null;
+
   const pickFile = async () => {
     if (loading || importing) return;
     setError(null);
@@ -248,6 +250,47 @@ export default function ImportStatementScreen() {
             </Pressable>
 
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+            {pdfDiagnostics && expenses.length === 0 ? (
+              <View style={styles.diagnosticsCard}>
+                <Text style={styles.diagnosticsTitle}>
+                  Extraction details
+                </Text>
+                <Text selectable style={styles.diagnosticsLine}>
+                  {`Pages: ${pdfDiagnostics.pageCount} · Text lines: ${pdfDiagnostics.lineCount}`}
+                </Text>
+                <Text selectable style={styles.diagnosticsLine}>
+                  {`Date-like lines: ${pdfDiagnostics.dateLineCount} · Amount-like lines: ${pdfDiagnostics.amountLineCount}`}
+                </Text>
+                <Text selectable style={styles.diagnosticsLine}>
+                  {pdfDiagnostics.headerFound
+                    ? `Header recognised: ${pdfDiagnostics.headerLabels.join(', ') || pdfDiagnostics.headerKinds.join(', ')}`
+                    : pdfDiagnostics.inferredColumns
+                      ? 'Header not recognised; columns inferred from cell positions'
+                      : 'No table header found'}
+                </Text>
+                <Text selectable style={styles.diagnosticsLine}>
+                  {`Transaction rows matched: ${pdfDiagnostics.rowCandidateCount} · Confidence: ${Math.round(pdfDiagnostics.confidence * 100)}%`}
+                </Text>
+                {pdfDiagnostics.balanceMatchRate != null ? (
+                  <Text selectable style={styles.diagnosticsLine}>
+                    {`Running-balance matches: ${Math.round(pdfDiagnostics.balanceMatchRate * 100)}%`}
+                  </Text>
+                ) : null}
+                {pdfDiagnostics.reasons.map((reason) => (
+                  <Text
+                    key={reason}
+                    selectable
+                    style={styles.diagnosticsLine}>
+                    {`• ${reason}`}
+                  </Text>
+                ))}
+                <Text style={styles.diagnosticsHint}>
+                  Long-press the details above to copy them if you need help
+                  with this format.
+                </Text>
+              </View>
+            ) : null}
 
             {parsed && expenses.length > 0 ? (
               <View style={styles.summaryCard}>
@@ -621,6 +664,32 @@ const styles = StyleSheet.create({
     color: colors.white,
     fontSize: typography.body,
     fontWeight: '700',
+  },
+  diagnosticsCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.xs,
+  },
+  diagnosticsTitle: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.text,
+    marginBottom: spacing.xs,
+  },
+  diagnosticsLine: {
+    fontSize: typography.caption,
+    lineHeight: 18,
+    color: colors.textMuted,
+  },
+  diagnosticsHint: {
+    fontSize: typography.caption,
+    lineHeight: 18,
+    color: colors.textMuted,
+    fontStyle: 'italic',
+    marginTop: spacing.xs,
   },
   modalBackdrop: {
     flex: 1,

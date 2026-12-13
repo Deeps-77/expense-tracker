@@ -104,17 +104,15 @@ export async function parseStatementFile(
     );
   }
 
-  const { rows, extractedLineCount } = parsePdfPages(pages);
+  const { rows, extractedLineCount, diagnostics } = parsePdfPages(pages);
   if (extractedLineCount === 0) {
     throw new Error(
       'No selectable text was found in this PDF. Scanned image PDFs cannot be parsed offline—try exporting a CSV or Excel statement instead.',
     );
   }
 
-  return normalizeStatementRows(
-    rows,
-    'pdf',
-    existingCategories,
-    defaultCurrency,
-  );
+  return {
+    ...normalizeStatementRows(rows, 'pdf', existingCategories, defaultCurrency),
+    pdfDiagnostics: diagnostics,
+  };
 }

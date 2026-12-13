@@ -1,7 +1,10 @@
 import {
   parseStatementDate,
 } from '@/features/statements/normalizer';
-import type { RawStatementRow } from '@/features/statements/types';
+import type {
+  PdfParseDiagnostics,
+  RawStatementRow,
+} from '@/features/statements/types';
 
 export interface PdfTextItem {
   str: string;
@@ -32,6 +35,7 @@ export interface PdfLine {
 export interface PdfHeaderAnchors {
   serial?: number;
   date?: number;
+  valueDate?: number;
   cheque?: number;
   description?: number;
   debit?: number;
@@ -46,6 +50,8 @@ export interface PdfHeader {
   anchors: PdfHeaderAnchors;
   bottomY: number;
   score: number;
+  /** Recognised header cell texts, left-to-right (for diagnostics). */
+  labels?: string[];
 }
 
 interface DateCell {
@@ -76,6 +82,7 @@ interface RowCandidate {
 type HeaderKind =
   | 'serial'
   | 'date'
+  | 'valueDate'
   | 'cheque'
   | 'description'
   | 'debit'
@@ -86,13 +93,14 @@ type HeaderKind =
   | 'combinedAmount';
 
 const LINE_Y_TOLERANCE = 2.5;
-const HEADER_WINDOW_HEIGHT = 20;
+const HEADER_WINDOW_HEIGHT = 42;
+const HEADER_WINDOW_MAX_LINES = 6;
 
 const DATE_TOKEN_REGEX =
   /(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[\s-][A-Za-z]{3,9}[\s,-]+\d{2,4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{2,4})\b/;
 
 const AMOUNT_CELL_REGEX =
-  /^(?:₹|INR|RS\.?|USD|EUR|GBP|\$|€|£)?\s*[-+]?\(?\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?\)?\s*\(?(?:DR|CR)?\)?$/i;
+  /^(?:₹|INR|RS\.?|USD|EUR|GBP|\$|€|£)?\s*[-+]?\(?(?:\d{1,3}(?:,\d{2,3})*|\d+)(?:\.\d{1,2})?\)?\s*\(?(?:DR|CR)?\)?$/i;
 
 function normalizeText(text: string): string {
   return text.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
@@ -103,65 +111,172 @@ function normalizeLabel(text: string): string {
 }
 
 function classifyHeaderCell(text: string): HeaderKind | null {
-  const label = normalizeLabel(text);
-  if (!label || label.length > 60) {
+  const rawLabel = normalizeLabel(text);
+  if (!rawLabel || rawLabel.length > 60) {
     return null;
   }
 
-  // Match complete header labels, not data cells that merely contain a
-  // word like "WITHDRAWAL" or "CREDIT" in a transaction description.
-  if (/^(dr\s*\/\s*cr|drcr|debit\s*\/\s*credit|debit\s*&\s*credit)$/.test(label)) {
+  // "Amount (Dr/Cr)", "Dr/Cr", "Debit/Credit" — a single signed column.
+  const squashed = rawLabel.replace(/\s+/g, '');
+  if (
+    /^(dr\/cr|drcr|debit\/credit|debit&credit)$/.test(squashed) ||
+    (/^(amount|amt|value)$/.test(rawLabel.replace(/\([^)]*\)/g, '').trim()) &&
+      /(dr\s*\/\s*cr|drcr)/.test(rawLabel))
+  ) {
     return 'combinedAmount';
   }
-  if (
-    /^(withdrawal|withdrawals|debit|debits)(\s+(amount|amt))?(\s*\([^)]*\))?$/.test(
-      label,
-    )
-  ) {
-    return 'debit';
+
+  // Drop currency/unit parentheticals ("(In Rs.)", "(INR)") and trailing
+  // unit words so the remaining tokens are the actual column name.
+  let label = rawLabel
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\s+(in rs|inr|rs|rupees)$/, '')
+    .trim();
+  if (!label) {
+    return null;
+  }
+
+  // Expand common bank abbreviations to canonical words.
+  const TOKEN_EXPANSIONS: Record<string, string> = {
+    amt: 'amount',
+    bal: 'balance',
+    chq: 'cheque',
+    dt: 'date',
+    no: 'no',
+    nos: 'no',
+    nbr: 'number',
+    num: 'number',
+    tran: 'transaction',
+    txn: 'transaction',
+  };
+  const tokens = label
+    .split(' ')
+    .map((token) => TOKEN_EXPANSIONS[token] ?? token)
+    .filter(Boolean);
+  label = tokens.join(' ');
+
+  const has = (...words: string[]) =>
+    words.some((word) => tokens.includes(word));
+  // True when every token belongs to the allowed vocabulary, which keeps
+  // data cells that merely contain a keyword (e.g. a narration mentioning
+  // "credit") from being mistaken for headers.
+  const onlyTokens = (allowed: readonly string[]) =>
+    tokens.length <= 5 && tokens.every((token) => allowed.includes(token));
+
+  // Value date is a distinct column from transaction date.
+  if (has('value') && has('date') && onlyTokens(['value', 'date'])) {
+    return 'valueDate';
   }
   if (
-    /^(deposit|deposits|credit|credits)(\s+(amount|amt))?(\s*\([^)]*\))?$/.test(
-      label,
-    )
-  ) {
-    return 'credit';
-  }
-  if (
-    /^((running|available|closing|opening)\s+)?balance(\s+(amount|amt))?(\s*\([^)]*\))?$/.test(
-      label,
-    )
-  ) {
-    return 'balance';
-  }
-  if (
-    /^((transaction|txn|value|posted|posting|booking)\s+)?date(\s*\([^)]*\))?$/.test(
-      label,
-    )
+    has('date') &&
+    onlyTokens([
+      'date',
+      'transaction',
+      'txn',
+      'posting',
+      'posted',
+      'booking',
+      'effective',
+    ])
   ) {
     return 'date';
   }
   if (
-    /^(transaction\s+)?(remarks?|narration|description|particulars|details)(\s*\/\s*(remarks?|narration|description|particulars|details))?(\s*\([^)]*\))?$/.test(
-      label,
-    )
+    has('withdrawal', 'withdrawals', 'debit', 'debits', 'deducted') &&
+    onlyTokens(['withdrawal', 'withdrawals', 'debit', 'debits', 'deducted', 'amount', 'dr'])
+  ) {
+    return 'debit';
+  }
+  if (
+    has('deposit', 'deposits', 'credit', 'credits') &&
+    onlyTokens(['deposit', 'deposits', 'credit', 'credits', 'amount', 'cr'])
+  ) {
+    return 'credit';
+  }
+  if (
+    has('balance') &&
+    onlyTokens([
+      'balance',
+      'amount',
+      'running',
+      'available',
+      'closing',
+      'opening',
+      'current',
+    ])
+  ) {
+    return 'balance';
+  }
+  if (
+    has(
+      'remark',
+      'remarks',
+      'narration',
+      'narrative',
+      'description',
+      'particulars',
+      'detail',
+      'details',
+      'merchant',
+      'memo',
+      'note',
+      'notes',
+      'payee',
+    ) &&
+    onlyTokens([
+      'remark',
+      'remarks',
+      'narration',
+      'narrative',
+      'description',
+      'particulars',
+      'detail',
+      'details',
+      'merchant',
+      'memo',
+      'note',
+      'notes',
+      'payee',
+      'transaction',
+    ])
   ) {
     return 'description';
   }
   if (
-    /^(cheque|check|chq)(\s+(no|number|num|reference|ref))?(\s*\([^)]*\))?$/.test(
-      label,
-    )
+    has('cheque', 'check') &&
+    onlyTokens(['cheque', 'check', 'no', 'number', 'reference', 'instrument'])
   ) {
     return 'cheque';
   }
-  if (/^(type|txn\s+type|transaction\s+type|dr\s*\/\s*cr|drcr)$/.test(label)) {
+  if (
+    has('reference', 'ref', 'utr') &&
+    onlyTokens(['reference', 'ref', 'utr', 'no', 'number', 'cheque', 'check'])
+  ) {
+    return 'cheque';
+  }
+  if (has('type') && onlyTokens(['type', 'transaction', 'txn', 'dr', 'cr'])) {
     return 'type';
   }
-  if (/^(amount|amt)(\s*\([^)]*\))?$/.test(label)) {
+  if (
+    label === 'dr' ||
+    label === 'cr' ||
+    label === 'd' ||
+    label === 'c'
+  ) {
+    return 'type';
+  }
+  if (
+    has('amount', 'value', 'total') &&
+    onlyTokens(['amount', 'value', 'total', 'transaction'])
+  ) {
     return 'amount';
   }
-  if (/^(s\s*no|sr\s*no|sno|serial(\s+no)?|#)$/.test(label)) {
+  if (
+    onlyTokens(['s', 'no', 'sr', 'serial', 'number', '#']) &&
+    has('s', 'sr', 'serial', '#')
+  ) {
     return 'serial';
   }
   return null;
@@ -328,9 +443,10 @@ function findDateCell(
   }
 
   candidates.sort((a, b) => {
-    if (anchors.date != null) {
+    const preferred = anchors.date ?? anchors.valueDate;
+    if (preferred != null) {
       return (
-        Math.abs(a.cell.x - anchors.date) - Math.abs(b.cell.x - anchors.date)
+        Math.abs(a.cell.x - preferred) - Math.abs(b.cell.x - preferred)
       );
     }
     return a.cell.x - b.cell.x;
@@ -363,21 +479,28 @@ function findAmountCells(
       continue;
     }
 
-    if (anchors.description != null && cell.x < anchors.description - 2) {
-      // Serial numbers and cheque numbers live to the left of the remarks
-      // column. Only treat values from the remarks column onward as amounts.
+    // Serial and cheque/reference numbers are plain integers sitting in
+    // their own anchored columns; never treat them as amounts. (No blanket
+    // "left of the description column" rule: some banks put amount columns
+    // before a wide narration column.)
+    const hasDecimalOrCurrency = /[.,₹$€£]/.test(cell.text);
+    if (
+      anchors.cheque != null &&
+      Math.abs(cell.x - anchors.cheque) < 12 &&
+      !hasDecimalOrCurrency
+    ) {
       continue;
     }
-
+    if (
+      anchors.serial != null &&
+      Math.abs(cell.x - anchors.serial) < 12 &&
+      !hasDecimalOrCurrency
+    ) {
+      continue;
+    }
     if (anchors.description == null) {
-      if (anchors.date != null && cell.x < anchors.date + 10) {
-        continue;
-      }
-      if (
-        anchors.cheque != null &&
-        Math.abs(cell.x - anchors.cheque) < 12 &&
-        !/[.,₹$€£]/.test(cell.text)
-      ) {
+      const dateAnchor = anchors.date ?? anchors.valueDate;
+      if (dateAnchor != null && cell.x < dateAnchor + 10) {
         continue;
       }
     }
@@ -415,10 +538,16 @@ function collectDescription(
   typeCell: string | null,
 ): string {
   const parts: string[] = [];
-  const rightBoundary =
+  // Descriptions normally sit left of the amount columns. If the layout
+  // puts the description anchor to the right of the amounts, don't clip it.
+  const minAmountX =
     amounts.length > 0
-      ? Math.min(...amounts.map((amount) => amount.cell.x)) - 1
+      ? Math.min(...amounts.map((amount) => amount.cell.x))
       : Number.POSITIVE_INFINITY;
+  const rightBoundary =
+    anchors.description != null && anchors.description > minAmountX
+      ? Number.POSITIVE_INFINITY
+      : minAmountX - 1;
   const leftBoundary =
     anchors.description != null
       ? anchors.description - 8
@@ -447,6 +576,13 @@ function collectDescription(
     if (
       anchors.cheque != null &&
       Math.abs(cell.x - anchors.cheque) < 12 &&
+      /^\d[\d\s-]*$/.test(normalizeText(cell.text))
+    ) {
+      continue;
+    }
+    if (
+      anchors.serial != null &&
+      Math.abs(cell.x - anchors.serial) < 12 &&
       /^\d+$/.test(normalizeText(cell.text))
     ) {
       continue;
@@ -464,7 +600,8 @@ function collectContinuationText(
   line: PdfLine,
   anchors: PdfHeaderAnchors,
 ): string {
-  const leftBoundary = anchors.description ?? (anchors.date ?? 0) + 40;
+  const leftBoundary =
+    anchors.description ?? (anchors.date ?? anchors.valueDate ?? 0) + 40;
   const rightCandidates = [
     anchors.debit,
     anchors.credit,
@@ -514,7 +651,9 @@ function detectPageHeader(lines: readonly PdfLine[]): PdfHeader | null {
 
     for (
       let next = index;
-      next < lines.length && topY - lines[next].y <= HEADER_WINDOW_HEIGHT;
+      next < lines.length &&
+      topY - lines[next].y <= HEADER_WINDOW_HEIGHT &&
+      next - index < HEADER_WINDOW_MAX_LINES;
       next += 1
     ) {
       // A data row containing an actual date value is never a header line.
@@ -528,6 +667,7 @@ function detectPageHeader(lines: readonly PdfLine[]): PdfHeader | null {
     }
 
     const matches = new Map<HeaderKind, number>();
+    const matchLabels = new Map<HeaderKind, { label: string; x: number }>();
     const headerLineYs: number[] = [];
     for (const line of windowLines) {
       let matchedLine = false;
@@ -540,6 +680,7 @@ function detectPageHeader(lines: readonly PdfLine[]): PdfHeader | null {
         const x = matches.get(kind);
         if (x == null || cell.x < x) {
           matches.set(kind, cell.x);
+          matchLabels.set(kind, { label: normalizeText(cell.text), x: cell.x });
         }
       }
       if (matchedLine) {
@@ -547,13 +688,16 @@ function detectPageHeader(lines: readonly PdfLine[]): PdfHeader | null {
       }
     }
 
-    const hasDate = matches.has('date');
+    const hasDate = matches.has('date') || matches.has('valueDate');
     const hasAmount =
       matches.has('debit') ||
       matches.has('credit') ||
       matches.has('amount') ||
       matches.has('combinedAmount');
-    if (!hasDate || !hasAmount || matches.size < 3) {
+    // Date + amount is the minimum; a third recognised kind (description,
+    // balance, ...) makes it solid. Two-kind windows are accepted but score
+    // lower, so a fuller header elsewhere on the page still wins.
+    if (!hasDate || !hasAmount || matches.size < 2) {
       continue;
     }
 
@@ -561,6 +705,7 @@ function detectPageHeader(lines: readonly PdfLine[]): PdfHeader | null {
     for (const kind of matches.keys()) {
       switch (kind) {
         case 'date':
+        case 'valueDate':
           score += 4;
           break;
         case 'debit':
@@ -597,6 +742,9 @@ function detectPageHeader(lines: readonly PdfLine[]): PdfHeader | null {
         // The table body starts below the lowest recognized header line.
         bottomY: Math.min(...headerLineYs),
         score,
+        labels: Array.from(matchLabels.values())
+          .sort((a, b) => a.x - b.x)
+          .map((entry) => entry.label),
       };
     }
   }
@@ -612,6 +760,7 @@ function mergeAnchors(
   const keys: (keyof PdfHeaderAnchors)[] = [
     'serial',
     'date',
+    'valueDate',
     'cheque',
     'description',
     'debit',
@@ -773,14 +922,22 @@ function detectStatementOrder(
   return 'unknown';
 }
 
+interface RowBuildStats {
+  linesWithDate: number;
+  dateLinesWithoutAmount: number;
+}
+
 function buildRowCandidates(
   pages: readonly PdfTextPage[],
   globalHeader: PdfHeader,
+  precomputedPageLines?: readonly PdfLine[][],
+  stats?: RowBuildStats,
 ): RowCandidate[] {
   const candidates: RowCandidate[] = [];
 
-  for (const page of pages) {
-    const lines = buildPdfLines(page.items);
+  for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
+    const page = pages[pageIndex];
+    const lines = precomputedPageLines?.[pageIndex] ?? buildPdfLines(page.items);
     const pageHeader = detectPageHeader(lines);
     const anchors = mergeAnchors(
       globalHeader.anchors,
@@ -799,6 +956,10 @@ function buildRowCandidates(
 
       const dateCell = findDateCell(line, anchors);
       const amounts = findAmountCells(line, anchors);
+      if (dateCell) {
+        if (stats) stats.linesWithDate += 1;
+        if (!amounts.length && stats) stats.dateLinesWithoutAmount += 1;
+      }
 
       if (!dateCell) {
         if (amounts.length > 0) {
@@ -815,8 +976,8 @@ function buildRowCandidates(
         if (
           lastCandidate &&
           lastCandidate.y - line.y > 0 &&
-          lastCandidate.y - line.y <= 10 &&
-          lastCandidate.continuation < 2
+          lastCandidate.y - line.y <= 12 &&
+          lastCandidate.continuation < 3
         ) {
           lastCandidate.candidate.description = normalizeText(
             `${lastCandidate.candidate.description} ${text}`,
@@ -888,16 +1049,90 @@ function buildRowCandidates(
   return candidates;
 }
 
+function computeBalanceMatchRate(
+  candidates: readonly RowCandidate[],
+): number | null {
+  const order = detectStatementOrder(candidates);
+  const chronological =
+    order === 'descending' ? [...candidates].reverse() : candidates;
+  let checked = 0;
+  let matched = 0;
+  let previousBalance: number | null = null;
+  for (const candidate of chronological) {
+    const balance = candidate.balance
+      ? parseMoneyMinor(candidate.balance.cell.text)
+      : null;
+    const transaction = parseMoneyMinor(candidate.transaction.cell.text);
+    if (
+      previousBalance != null &&
+      balance != null &&
+      transaction != null &&
+      transaction > 0
+    ) {
+      checked += 1;
+      if (
+        previousBalance + transaction === balance ||
+        previousBalance - transaction === balance
+      ) {
+        matched += 1;
+      }
+    }
+    previousBalance = balance;
+  }
+  return checked > 0 ? matched / checked : null;
+}
+
+function scoreCandidates(
+  candidates: readonly RowCandidate[],
+  stats: RowBuildStats,
+  headerFound: boolean,
+  balanceMatchRate: number | null,
+): number {
+  if (!candidates.length) {
+    return 0;
+  }
+  const dateRate =
+    stats.linesWithDate > 0
+      ? Math.min(1, candidates.length / stats.linesWithDate)
+      : 0;
+  const descriptionRate =
+    candidates.filter(
+      (candidate) =>
+        candidate.description && candidate.description !== 'PDF statement item',
+    ).length / candidates.length;
+  let score =
+    0.45 * dateRate +
+    0.25 * descriptionRate +
+    0.3 * (balanceMatchRate ?? 0.5);
+  if (headerFound) score += 0.05;
+  else score -= 0.05;
+  return Math.round(Math.max(0, Math.min(1, score)) * 100) / 100;
+}
+
+export interface PdfPositionedParseResult {
+  rows: RawStatementRow[] | null;
+  diagnostics: PdfParseDiagnostics;
+}
+
 /**
- * Reconstructs statement rows from PDF text coordinates.
+ * Reconstructs statement rows from PDF text coordinates and reports
+ * extraction diagnostics (counts and reasons only — no transaction data).
  *
- * Returns `null` when the document does not expose a recognizable table
- * header, so callers can fall back to plain line parsing.
+ * Prefers a recognised table header; when none is found, infers columns
+ * from the data itself and accepts the result only if it scores well.
  */
-export function extractRowsFromPositionedPages(
+export function parsePositionedPages(
   pages: readonly PdfTextPage[],
-): RawStatementRow[] | null {
+): PdfPositionedParseResult {
   const pageLines = pages.map((page) => buildPdfLines(page.items));
+  const allLines = pageLines.flat();
+  const lineCount = allLines.filter((line) => line.text.trim()).length;
+  const dateLineCount = allLines.filter((line) =>
+    line.cells.some((cell) => findDateMatch(cell.text)),
+  ).length;
+  const amountLineCount = allLines.filter((line) =>
+    line.cells.some((cell) => toAmountCell(cell)),
+  ).length;
 
   let globalHeader: PdfHeader | null = null;
   for (const lines of pageLines) {
@@ -907,11 +1142,77 @@ export function extractRowsFromPositionedPages(
     }
   }
 
-  if (!globalHeader) {
-    return null;
+  const stats: RowBuildStats = { linesWithDate: 0, dateLinesWithoutAmount: 0 };
+  const inferredColumns = !globalHeader;
+  const effectiveHeader: PdfHeader = globalHeader ?? {
+    anchors: {},
+    bottomY: Number.POSITIVE_INFINITY,
+    score: 0,
+  };
+  const candidates = buildRowCandidates(
+    pages,
+    effectiveHeader,
+    pageLines,
+    stats,
+  );
+  const headerFound = globalHeader != null;
+  const balanceMatchRate = computeBalanceMatchRate(candidates);
+  const confidence = scoreCandidates(
+    candidates,
+    stats,
+    headerFound,
+    balanceMatchRate,
+  );
+
+  const reasons: string[] = [];
+  if (!headerFound && candidates.length > 0) {
+    reasons.push(
+      'Table header not recognised; columns were inferred from cell positions.',
+    );
+  }
+  if (candidates.length === 0) {
+    if (dateLineCount === 0) {
+      reasons.push('No parseable dates were found in the PDF text.');
+    } else if (amountLineCount === 0) {
+      reasons.push('Dates were found but no amount-like cells were found.');
+    } else if (stats.dateLinesWithoutAmount > 0) {
+      reasons.push(
+        `${stats.dateLinesWithoutAmount} dated line(s) had no recognisable amount cell.`,
+      );
+    } else {
+      reasons.push('No lines contained both a parseable date and an amount.');
+    }
+  }
+  if (balanceMatchRate != null && balanceMatchRate < 0.5) {
+    reasons.push(
+      'Running balances rarely reconcile with transaction amounts; check the preview carefully.',
+    );
   }
 
-  const candidates = buildRowCandidates(pages, globalHeader);
+  const diagnostics: PdfParseDiagnostics = {
+    pageCount: pages.length,
+    lineCount,
+    dateLineCount,
+    amountLineCount,
+    headerFound,
+    inferredColumns,
+    headerKinds: globalHeader
+      ? Object.keys(globalHeader.anchors).sort()
+      : [],
+    headerLabels: globalHeader?.labels ?? [],
+    rowCandidateCount: candidates.length,
+    confidence,
+    balanceMatchRate:
+      balanceMatchRate == null
+        ? null
+        : Math.round(balanceMatchRate * 100) / 100,
+    reasons,
+  };
+
+  if (!headerFound && (candidates.length === 0 || confidence < 0.5)) {
+    return { diagnostics, rows: null };
+  }
+
   const order = detectStatementOrder(candidates);
 
   // Running balances only make sense in chronological order. Statements are
@@ -935,7 +1236,7 @@ export function extractRowsFromPositionedPages(
       : null;
   }
 
-  return candidates.map((candidate) => {
+  const rows = candidates.map((candidate) => {
     const classification = classifications.get(candidate) ?? 'debit';
     return {
       creditRaw:
@@ -950,6 +1251,18 @@ export function extractRowsFromPositionedPages(
       description: candidate.description,
     };
   });
+
+  return { diagnostics, rows };
+}
+
+/**
+ * Backwards-compatible wrapper: returns `null` when no usable table (header
+ * or inferred columns) could be reconstructed.
+ */
+export function extractRowsFromPositionedPages(
+  pages: readonly PdfTextPage[],
+): RawStatementRow[] | null {
+  return parsePositionedPages(pages).rows;
 }
 
 export function pageTextLines(page: PdfTextPage): PdfLine[] {

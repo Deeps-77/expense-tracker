@@ -323,6 +323,239 @@ describe('parseStatementFile', () => {
     });
   });
 
+  it('parses an Axis-style statement with Tran Date and Particulars headers', async () => {
+    const header = [
+      item('Tran Date', 40, 750, 55),
+      item('Particulars', 180, 750, 60),
+      item('Debit', 380, 750, 30),
+      item('Credit', 460, 750, 35),
+      item('Balance', 540, 750, 40),
+    ];
+    const row = (
+      date: string,
+      desc: string,
+      debit: string | null,
+      credit: string | null,
+      balance: string,
+      y: number,
+    ) => [
+      item(date, 40, y, 60),
+      item(desc, 180, y, 100),
+      ...(debit ? [item(debit, 400, y, 35)] : []),
+      ...(credit ? [item(credit, 470, y, 55)] : []),
+      item(balance, 560, y, 50),
+    ];
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          ...header,
+          ...row('01/12/2026', 'UPI/SWIGGY ORDER', '450.00', null, '9,550.00', 726),
+          ...row('02/12/2026', 'NEFT CR SALARY ACME', null, '50,000.00', '59,550.00', 710),
+          ...row('03/12/2026', 'UPI/UBER RIDE', '180.00', null, '59,370.00', 694),
+        ],
+      },
+    ];
+
+    const result = await parseStatementFile(
+      { name: 'axis-statement.pdf', bytes: pdfBytes() },
+      TEST_CATEGORIES,
+      'INR',
+      { extractPdfPages: async () => pages },
+    );
+
+    expect(result.expenses).toHaveLength(2);
+    expect(result.expenses.map((e) => e.amountMinor)).toEqual([45000, 18000]);
+    expect(result.pdfDiagnostics?.headerFound).toBe(true);
+    expect(result.pdfDiagnostics?.headerLabels).toContain('Tran Date');
+    expect(result.pdfDiagnostics?.headerLabels).toContain('Particulars');
+    expect(result.pdfDiagnostics?.balanceMatchRate).toBe(1);
+  });
+
+  it('parses an HDFC-style statement with abbreviated split headers and cheque column', async () => {
+    const header = [
+      item('Date', 40, 750, 30),
+      item('Narration', 150, 750, 55),
+      item('Chq. No.', 300, 750, 45),
+      item('Withdrawal Amt. (In Rs.)', 380, 750, 110),
+      item('Deposit Amt. (In Rs.)', 470, 750, 100),
+      item('Closing Balance (In Rs.)', 550, 750, 115),
+    ];
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          ...header,
+          item('01/12/2026', 40, 726, 60),
+          item('UPI/ZOMATO FOOD', 150, 726, 90),
+          item('899.00', 405, 726, 40),
+          item('10,101.00', 575, 726, 55),
+          item('02/12/2026', 40, 710, 60),
+          item('NEFT SALARY', 150, 710, 70),
+          item('000456', 300, 710, 40),
+          item('75,000.00', 480, 710, 55),
+          item('85,101.00', 575, 710, 55),
+        ],
+      },
+    ];
+
+    const result = await parseStatementFile(
+      { name: 'hdfc-statement.pdf', bytes: pdfBytes() },
+      TEST_CATEGORIES,
+      'INR',
+      { extractPdfPages: async () => pages },
+    );
+
+    expect(result.expenses).toHaveLength(1);
+    expect(result.expenses[0]).toMatchObject({
+      occurredOn: '2026-12-01',
+      amountMinor: 89900,
+    });
+  });
+
+  it('infers columns from data when no table header is present', async () => {
+    const row = (
+      date: string,
+      desc: string,
+      amount: string,
+      balance: string,
+      y: number,
+    ) => [
+      item(date, 40, y, 60),
+      item(desc, 150, y, 110),
+      item(amount, 400, y, 55),
+      item(balance, 520, y, 60),
+    ];
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          ...row('01/12/2026', 'UPI/COFFEE SHOP', '350.00', '9,650.00', 726),
+          ...row('02/12/2026', 'SALARY CREDIT', '50,000.00', '59,650.00', 710),
+          ...row('03/12/2026', 'UPI/UBER RIDE', '200.00', '59,450.00', 694),
+        ],
+      },
+    ];
+
+    const result = await parseStatementFile(
+      { name: 'headerless.pdf', bytes: pdfBytes() },
+      TEST_CATEGORIES,
+      'INR',
+      { extractPdfPages: async () => pages },
+    );
+
+    expect(result.expenses.map((e) => e.amountMinor)).toEqual([35000, 20000]);
+    expect(result.pdfDiagnostics?.headerFound).toBe(false);
+    expect(result.pdfDiagnostics?.inferredColumns).toBe(true);
+    expect(result.pdfDiagnostics?.confidence).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it('prefers Transaction Date over Value Date when both columns exist', async () => {
+    const header = [
+      item('Value Date', 40, 750, 60),
+      item('Transaction Date', 120, 750, 85),
+      item('Description', 220, 750, 65),
+      item('Amount', 400, 750, 40),
+      item('Balance', 520, 750, 45),
+    ];
+    const row = (
+      valueDate: string,
+      txnDate: string,
+      desc: string,
+      amount: string,
+      balance: string,
+      y: number,
+    ) => [
+      item(valueDate, 40, y, 60),
+      item(txnDate, 120, y, 60),
+      item(desc, 220, y, 100),
+      item(amount, 420, y, 40),
+      item(balance, 540, y, 55),
+    ];
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          ...header,
+          ...row('30/11/2026', '01/12/2026', 'UPI/SWIGGY', '250.00', '9,750.00', 726),
+          ...row('01/12/2026', '02/12/2026', 'UPI/UBER RIDE', '180.00', '9,570.00', 710),
+        ],
+      },
+    ];
+
+    const result = await parseStatementFile(
+      { name: 'two-dates.pdf', bytes: pdfBytes() },
+      TEST_CATEGORIES,
+      'INR',
+      { extractPdfPages: async () => pages },
+    );
+
+    expect(result.expenses.map((e) => e.occurredOn)).toEqual([
+      '2026-12-01',
+      '2026-12-02',
+    ]);
+  });
+
+  it('joins wrapped narration lines and accepts comma-free large amounts', async () => {
+    const header = [
+      item('Date', 40, 750, 30),
+      item('Description', 150, 750, 65),
+      item('Amount', 380, 750, 40),
+      item('Balance', 520, 750, 45),
+    ];
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          ...header,
+          item('01/12/2026', 40, 726, 60),
+          item('UPI/MEGA MART GROCERY', 150, 726, 120),
+          item('1234567.89', 400, 726, 60),
+          item('20,00,000.00', 540, 726, 70),
+          item('AND HOUSEHOLD ITEMS', 150, 718, 105),
+        ],
+      },
+    ];
+
+    const result = await parseStatementFile(
+      { name: 'wrapped.pdf', bytes: pdfBytes() },
+      TEST_CATEGORIES,
+      'INR',
+      { extractPdfPages: async () => pages },
+    );
+
+    expect(result.expenses).toHaveLength(1);
+    expect(result.expenses[0]).toMatchObject({
+      amountMinor: 123456789,
+      note: 'UPI/MEGA MART GROCERY AND HOUSEHOLD ITEMS',
+    });
+  });
+
+  it('reports diagnostics when no transaction rows can be extracted', async () => {
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          item('Account Statement', 40, 790, 100),
+          item('Please contact your branch for details', 40, 750, 200),
+        ],
+      },
+    ];
+
+    const result = await parseStatementFile(
+      { name: 'empty.pdf', bytes: pdfBytes() },
+      TEST_CATEGORIES,
+      'INR',
+      { extractPdfPages: async () => pages },
+    );
+
+    expect(result.expenses).toHaveLength(0);
+    expect(result.pdfDiagnostics).toMatchObject({
+      pageCount: 1,
+      headerFound: false,
+      rowCandidateCount: 0,
+      dateLineCount: 0,
+      amountLineCount: 0,
+    });
+    expect(result.pdfDiagnostics?.reasons.join(' ')).toMatch(
+      /No parseable dates/,
+    );
+  });
+
   it('throws a clear error for scanned PDFs with no text', async () => {
     await expect(
       parseStatementFile(

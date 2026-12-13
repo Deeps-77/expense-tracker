@@ -1,11 +1,14 @@
 import {
   parseStatementDate,
 } from '@/features/statements/normalizer';
-import type { RawStatementRow } from '@/features/statements/types';
+import type {
+  PdfParseDiagnostics,
+  RawStatementRow,
+} from '@/features/statements/types';
 
 import {
   buildPdfLines,
-  extractRowsFromPositionedPages,
+  parsePositionedPages,
   type PdfTextPage,
 } from './pdfLayout';
 
@@ -66,7 +69,9 @@ export function parsePdfTextLines(lines: readonly string[]): RawStatementRow[] {
     const firstAmountIndex = amountMatches[0].index ?? rest.length;
     const description = rest.slice(0, firstAmountIndex).trim();
     const amountRaw = chosen[0].trim();
-    const isCredit = /\bCR\b/i.test(amountRaw) || /\bCR\b/i.test(rest);
+    // Only the chosen amount's own marker counts — a "CR" elsewhere in the
+    // narration (e.g. "CREDIT CARD PAYMENT") must not flip the direction.
+    const isCredit = /\bCR\b/i.test(amountRaw);
 
     rows.push({
       amountRaw,
@@ -82,21 +87,37 @@ export function parsePdfTextLines(lines: readonly string[]): RawStatementRow[] {
 export function parsePdfPages(pages: readonly PdfTextPage[]): {
   rows: RawStatementRow[];
   extractedLineCount: number;
+  diagnostics: PdfParseDiagnostics;
 } {
   const lines = pages
     .flatMap((page) => buildPdfLines(page.items))
     .map((line) => line.text)
     .filter((text) => text.trim().length > 0);
 
-  const positionedRows = extractRowsFromPositionedPages(pages);
-  if (positionedRows !== null && positionedRows.length > 0) {
-    return { extractedLineCount: lines.length, rows: positionedRows };
+  const positioned = parsePositionedPages(pages);
+  if (positioned.rows !== null && positioned.rows.length > 0) {
+    return {
+      diagnostics: positioned.diagnostics,
+      extractedLineCount: lines.length,
+      rows: positioned.rows,
+    };
   }
 
+  const fallbackRows = parsePdfTextLines(lines);
   return {
+    diagnostics: {
+      ...positioned.diagnostics,
+      reasons: [
+        ...positioned.diagnostics.reasons,
+        ...(fallbackRows.length > 0
+          ? ['Used the plain-text line fallback to extract rows.']
+          : []),
+      ],
+    },
     extractedLineCount: lines.length,
-    rows: parsePdfTextLines(lines),
+    rows: fallbackRows,
   };
 }
 
+export type { PdfParseDiagnostics } from '@/features/statements/types';
 export type { PdfTextItem, PdfTextPage } from './pdfLayout';

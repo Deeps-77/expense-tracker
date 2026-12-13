@@ -40,10 +40,27 @@ export interface ExtractedExpense {
   selected: boolean;
 }
 
+export interface PdfParseDiagnostics {
+  pageCount: number;
+  lineCount: number;
+  dateLineCount: number;
+  amountLineCount: number;
+  headerFound: boolean;
+  inferredColumns: boolean;
+  headerKinds: string[];
+  headerLabels: string[];
+  rowCandidateCount: number;
+  confidence: number;
+  balanceMatchRate: number | null;
+  reasons: string[];
+}
+
 export interface ParsedStatement {
   format: StatementFormat;
   expenses: ExtractedExpense[];
   newCategories: NewCategorySpec[];
   months: string[];
   skippedRows: number;
+  /** PDF-only extraction diagnostics; safe to show/copy (no transaction data). */
+  pdfDiagnostics?: PdfParseDiagnostics;
 }
