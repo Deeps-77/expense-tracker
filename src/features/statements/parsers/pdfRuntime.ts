@@ -27,15 +27,69 @@ const ENCODING_ALIASES: Record<string, SupportedEncoding> = {
 };
 
 // Polyfill structuredClone for environments where it is unavailable or
-  // called with null options (e.g. unpdf's bundled PDF.js in bare Node).
-  if (typeof globalThis.structuredClone !== 'function') {
-    globalThis.structuredClone = (value, options) => {
-      if (options == null) {
-        return value;
-      }
-      return structuredClone(value, options);
-    };
+// called with null options (e.g. unpdf's bundled PDF.js in bare Node).
+// PDF.js uses structuredClone for its fake-worker LoopbackPort messaging,
+// so a shallow identity return corrupts state — we must deep-clone.
+function deepCloneValue(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') {
+    return value;
   }
+  if (Array.isArray(value)) {
+    return value.map(deepCloneValue);
+  }
+  if (value instanceof Date) {
+    return new Date(value.getTime());
+  }
+  if (value instanceof RegExp) {
+    return new RegExp(value.source, value.flags);
+  }
+  if (value instanceof ArrayBuffer) {
+    return value.slice(0);
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new (value.constructor as new (
+      ...args: unknown[]
+    ) => unknown)(value);
+  }
+  if (value instanceof Map) {
+    return new Map(
+      Array.from(value, ([k, v]): [unknown, unknown] => [
+        deepCloneValue(k),
+        deepCloneValue(v),
+      ]),
+    );
+  }
+  if (value instanceof Set) {
+    return new Set(Array.from(value, deepCloneValue));
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto === null || proto === Object.prototype) {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value)) {
+      out[k] = deepCloneValue((value as Record<string, unknown>)[k]);
+    }
+    return out;
+  }
+  // Class instances / other exotic objects: return as-is.
+  return value;
+}
+
+if (typeof globalThis.structuredClone !== 'function') {
+  globalThis.structuredClone = (value, options) => {
+    if (options == null) {
+      return deepCloneValue(value);
+    }
+    // Handle JSON/lossy serialization directly to avoid recursion
+    if (
+      typeof options === 'object' &&
+      options !== null &&
+      ('json' in options || 'lossy' in options)
+    ) {
+      return JSON.parse(JSON.stringify(value));
+    }
+    return deepCloneValue(value);
+  };
+}
 
 const WINDOWS_1252_CHARS: Record<number, string> = {
   0x80: '€',
