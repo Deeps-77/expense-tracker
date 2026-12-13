@@ -79,7 +79,7 @@ interface RowCandidate {
   anchors: PdfHeaderAnchors;
 }
 
-type HeaderKind =
+export type HeaderKind =
   | 'serial'
   | 'date'
   | 'valueDate'
@@ -110,7 +110,7 @@ function normalizeLabel(text: string): string {
   return normalizeText(text).toLowerCase().replace(/[.:]/g, '');
 }
 
-function classifyHeaderCell(text: string): HeaderKind | null {
+export function classifyHeaderCell(text: string): HeaderKind | null {
   const rawLabel = normalizeLabel(text);
   if (!rawLabel || rawLabel.length > 60) {
     return null;
@@ -388,7 +388,7 @@ export function buildPdfLines(items: readonly PdfTextItem[]): PdfLine[] {
     .filter((line) => line.cells.length > 0);
 }
 
-function findDateMatch(text: string): {
+export function findDateMatch(text: string): {
   raw: string;
   index: number;
   length: number;
@@ -455,7 +455,7 @@ function findDateCell(
   return candidates[0];
 }
 
-function toAmountCell(cell: PdfLineCell): AmountCell | null {
+export function toAmountCell(cell: PdfLineCell): AmountCell | null {
   const text = normalizeText(cell.text);
   if (!AMOUNT_CELL_REGEX.test(text) || findDateMatch(text)) {
     return null;
@@ -778,7 +778,7 @@ function mergeAnchors(
   return merged;
 }
 
-function parseMoneyMinor(text: string): number | null {
+export function parseMoneyMinor(text: string): number | null {
   const cleaned = normalizeText(text)
     .replace(/\b(INR|USD|EUR|GBP|RS\.?|DR|CR)\b/gi, '')
     .replace(/[₹$€£,\s()]/g, '')

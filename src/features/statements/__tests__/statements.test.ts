@@ -2,7 +2,18 @@ import * as XLSX from 'xlsx';
 
 import type { Category } from '@/db/schema';
 import { parseStatementDate } from '@/features/statements/normalizer';
-import { parseStatementFile } from '@/features/statements/parseStatement';
+import {
+  parseStatementFile,
+  preparePdfImport,
+  statementFromPdfMapping,
+} from '@/features/statements/parseStatement';
+import {
+  buildColumnClusters,
+  buildRowsFromMapping,
+  columnFingerprint,
+  findMatchingTemplate,
+  type PdfColumnMapping,
+} from '@/features/statements/parsers/pdfColumns';
 import type {
   PdfTextItem,
   PdfTextPage,
@@ -554,6 +565,108 @@ describe('parseStatementFile', () => {
     expect(result.pdfDiagnostics?.reasons.join(' ')).toMatch(
       /No parseable dates/,
     );
+  });
+
+  it('maps columns manually when dates and amounts are on separate lines', async () => {
+    const header = [
+      item('Sr no', 30, 750, 30),
+      item('Transaction date', 70, 750, 75),
+      item('Value date', 150, 750, 55),
+      item('Description', 230, 750, 65),
+      item('Cheque number', 340, 750, 75),
+      item('Debit', 420, 750, 30),
+      item('Credit', 490, 750, 35),
+      item('Balance', 560, 750, 40),
+    ];
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          ...header,
+          // Date/description on one visual line, amounts on the next.
+          item('1', 30, 726, 6),
+          item('01/12/2026', 70, 726, 60),
+          item('01/12/2026', 150, 726, 60),
+          item('UPI/SWIGGY ORDER', 230, 726, 110),
+          item('450.00', 440, 718, 35),
+          item('9,550.00', 575, 718, 55),
+          item('2', 30, 700, 6),
+          item('02/12/2026', 70, 700, 60),
+          item('02/12/2026', 150, 700, 60),
+          item('NEFT CR SALARY', 230, 700, 100),
+          item('50,000.00', 500, 692, 55),
+          item('59,550.00', 575, 692, 55),
+        ],
+      },
+    ];
+
+    const clusters = buildColumnClusters(pages);
+    const mapping: PdfColumnMapping = {};
+    for (const cluster of clusters) {
+      mapping[cluster.id] = cluster.guessedRole;
+    }
+    expect(Object.values(mapping)).toContain('date');
+    expect(Object.values(mapping)).toContain('debit');
+    expect(Object.values(mapping)).toContain('balance');
+
+    const rows = buildRowsFromMapping(pages, clusters, mapping);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ debitRaw: '450.00' });
+    expect(rows[1]).toMatchObject({ creditRaw: '50,000.00' });
+
+    const statement = statementFromPdfMapping(
+      pages,
+      clusters,
+      mapping,
+      TEST_CATEGORIES,
+      'INR',
+    );
+    expect(statement.expenses).toHaveLength(1);
+    expect(statement.expenses[0].amountMinor).toBe(45000);
+  });
+
+  it('matches a saved template by header fingerprint and applies it on import', async () => {
+    const header = [
+      item('Date', 40, 750, 30),
+      item('Description', 150, 750, 65),
+      item('Debit', 380, 750, 30),
+      item('Credit', 460, 750, 35),
+      item('Balance', 540, 750, 40),
+    ];
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          ...header,
+          item('01/12/2026', 40, 726, 60),
+          item('UPI/COFFEE', 150, 726, 80),
+          item('350.00', 400, 726, 40),
+          item('9,650.00', 560, 726, 55),
+        ],
+      },
+    ];
+    const clusters = buildColumnClusters(pages);
+    const mapping: PdfColumnMapping = {};
+    for (const cluster of clusters) {
+      mapping[cluster.id] = cluster.guessedRole;
+    }
+    const template = {
+      id: 'tmpl_test',
+      name: 'My Bank Savings',
+      fingerprint: columnFingerprint(clusters),
+      mapping,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    expect(findMatchingTemplate(clusters, [template])?.name).toBe(
+      'My Bank Savings',
+    );
+
+    const prep = await preparePdfImport(pdfBytes(), TEST_CATEGORIES, 'INR', {
+      extractPdfPages: async () => pages,
+      templates: [template],
+    });
+    expect(prep.template?.name).toBe('My Bank Savings');
+    expect(prep.statement.expenses).toHaveLength(1);
+    expect(prep.statement.expenses[0].amountMinor).toBe(35000);
   });
 
   it('throws a clear error for scanned PDFs with no text', async () => {

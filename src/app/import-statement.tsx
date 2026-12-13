@@ -13,6 +13,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 
@@ -21,7 +22,16 @@ import { useCurrency } from '@/features/settings/useCurrency';
 import {
   detectStatementFormat,
   parseStatementFile,
+  preparePdfImport,
+  statementFromPdfMapping,
+  type PdfImportPreparation,
 } from '@/features/statements/parseStatement';
+import {
+  buildRowsFromMapping,
+  columnFingerprint,
+  type PdfColumnRole,
+} from '@/features/statements/parsers/pdfColumns';
+import { loadPdfTemplates, upsertPdfTemplate } from '@/features/statements/templates';
 import { readPickedAsset } from '@/features/statements/readPickedAsset';
 import { importStatementExpenses } from '@/features/statements/repository';
 import type {
@@ -31,6 +41,19 @@ import type {
 import { formatDayLabel, formatMonthLabel } from '@/lib/dates';
 import { formatMoneyMinor } from '@/lib/money';
 import { colors, radius, spacing, typography } from '@/ui/theme';
+
+const COLUMN_ROLE_OPTIONS: { value: PdfColumnRole; label: string }[] = [
+  { value: 'date', label: 'Date' },
+  { value: 'valueDate', label: 'Value date' },
+  { value: 'description', label: 'Description' },
+  { value: 'debit', label: 'Debit' },
+  { value: 'credit', label: 'Credit' },
+  { value: 'amount', label: 'Amount' },
+  { value: 'balance', label: 'Balance' },
+  { value: 'reference', label: 'Ref/Chq' },
+  { value: 'type', label: 'Dr/Cr' },
+  { value: 'ignore', label: 'Ignore' },
+];
 
 export default function ImportStatementScreen() {
   const defaultCurrency = useCurrency();
@@ -44,6 +67,14 @@ export default function ImportStatementScreen() {
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [pdfPreparation, setPdfPreparation] =
+    useState<PdfImportPreparation | null>(null);
+  const [columnMapping, setColumnMapping] = useState<
+    Record<string, PdfColumnRole>
+  >({});
+  const [showMapping, setShowMapping] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [savingTemplate, setSavingTemplate] = useState(false);
 
   const selectedExpenses = useMemo(
     () => expenses.filter((item) => item.selected),
@@ -69,6 +100,70 @@ export default function ImportStatementScreen() {
   );
 
   const pdfDiagnostics = parsed?.pdfDiagnostics ?? null;
+
+  const mappingPreviewRows = useMemo(() => {
+    if (!pdfPreparation || !showMapping) return [];
+    return buildRowsFromMapping(
+      pdfPreparation.pages,
+      pdfPreparation.clusters,
+      columnMapping,
+    );
+  }, [pdfPreparation, showMapping, columnMapping]);
+
+  const mappingRoles = useMemo(
+    () => new Set(Object.values(columnMapping)),
+    [columnMapping],
+  );
+  const mappingHasDate = mappingRoles.has('date');
+  const mappingHasAmount =
+    mappingRoles.has('debit') ||
+    mappingRoles.has('credit') ||
+    mappingRoles.has('amount');
+
+  const openMappingPanel = () => {
+    if (!pdfPreparation) return;
+    setColumnMapping(pdfPreparation.mapping);
+    setTemplateName(pdfPreparation.template?.name ?? '');
+    setShowMapping(true);
+  };
+
+  const applyMapping = async (saveTemplate: boolean) => {
+    if (!pdfPreparation || savingTemplate) return;
+    if (!mappingHasDate || !mappingHasAmount) return;
+    setSavingTemplate(true);
+    try {
+      if (saveTemplate && templateName.trim()) {
+        await upsertPdfTemplate({
+          id: pdfPreparation.template?.id,
+          name: templateName.trim(),
+          fingerprint: columnFingerprint(pdfPreparation.clusters),
+          mapping: columnMapping,
+        });
+      }
+      const statement = statementFromPdfMapping(
+        pdfPreparation.pages,
+        pdfPreparation.clusters,
+        columnMapping,
+        existingCategories,
+        defaultCurrency,
+        parsed?.pdfDiagnostics,
+      );
+      setParsed(statement);
+      setExpenses(statement.expenses);
+      setShowMapping(false);
+      if (statement.expenses.length === 0) {
+        setError(
+          'No expense rows could be extracted with this mapping. Check that Date and an amount column are assigned.',
+        );
+      } else {
+        setError(null);
+      }
+    } catch {
+      setError('Could not save the column template. Rows were not changed.');
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
 
   const pickFile = async () => {
     if (loading || importing) return;
@@ -99,6 +194,8 @@ export default function ImportStatementScreen() {
       if (!format) {
         setFileName(asset.name);
         setParsed(null);
+        setPdfPreparation(null);
+        setShowMapping(false);
         setExpenses([]);
         setError(
           'Unsupported file format. Choose a PDF, Excel (.xlsx/.xls), or CSV file.',
@@ -110,15 +207,39 @@ export default function ImportStatementScreen() {
       setFileName(asset.name);
 
       const content = await readPickedAsset(asset, format);
-      const statement = await parseStatementFile(
-        {
-          name: asset.name,
-          mimeType: asset.mimeType,
-          ...content,
-        },
-        existingCategories,
-        defaultCurrency,
-      );
+      let statement;
+      if (format === 'pdf' && content.bytes) {
+        const templates = await loadPdfTemplates().catch(() => []);
+        const prep = await preparePdfImport(
+          content.bytes,
+          existingCategories,
+          defaultCurrency,
+          { templates },
+        );
+        statement = prep.statement;
+        setPdfPreparation(prep);
+        setColumnMapping(prep.mapping);
+        setTemplateName(prep.template?.name ?? '');
+        const diag = statement.pdfDiagnostics;
+        setShowMapping(
+          prep.template == null &&
+            (statement.expenses.length === 0 ||
+              !diag?.headerFound ||
+              diag.confidence < 0.6),
+        );
+      } else {
+        setPdfPreparation(null);
+        setShowMapping(false);
+        statement = await parseStatementFile(
+          {
+            name: asset.name,
+            mimeType: asset.mimeType,
+            ...content,
+          },
+          existingCategories,
+          defaultCurrency,
+        );
+      }
 
       setParsed(statement);
       setExpenses(statement.expenses);
@@ -292,6 +413,129 @@ export default function ImportStatementScreen() {
               </View>
             ) : null}
 
+            {pdfPreparation && showMapping ? (
+              <View style={styles.mappingCard}>
+                <Text style={styles.mappingTitle}>Map columns</Text>
+                <Text style={styles.mappingHint}>
+                  Assign each detected column below. Changes preview live —
+                  the header guesses are only suggestions.
+                </Text>
+                {pdfPreparation.template ? (
+                  <Text style={styles.mappingHint}>
+                    {`Saved template applied: ${pdfPreparation.template.name}`}
+                  </Text>
+                ) : null}
+                {pdfPreparation.clusters.map((cluster, index) => (
+                  <View key={cluster.id} style={styles.mappingColumn}>
+                    <Text style={styles.mappingColumnTitle}>
+                      {cluster.headerLabel || `Column ${index + 1}`}
+                    </Text>
+                    {cluster.samples.length > 0 ? (
+                      <Text style={styles.mappingSamples} numberOfLines={2}>
+                        {cluster.samples.join(' · ')}
+                      </Text>
+                    ) : null}
+                    <View style={styles.chipRow}>
+                      {COLUMN_ROLE_OPTIONS.map((option) => {
+                        const selected =
+                          columnMapping[cluster.id] === option.value;
+                        return (
+                          <Pressable
+                            key={option.value}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected }}
+                            onPress={() =>
+                              setColumnMapping((prev) => ({
+                                ...prev,
+                                [cluster.id]: option.value,
+                              }))
+                            }
+                            style={[
+                              styles.roleChip,
+                              selected && styles.roleChipSelected,
+                            ]}>
+                            <Text
+                              style={[
+                                styles.roleChipText,
+                                selected && styles.roleChipTextSelected,
+                              ]}>
+                              {option.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))}
+                {!mappingHasDate || !mappingHasAmount ? (
+                  <Text style={styles.mappingWarning}>
+                    Assign a Date column and at least one amount column
+                    (Debit, Credit, or Amount) to continue.
+                  </Text>
+                ) : null}
+                <Text style={styles.mappingPreviewTitle}>
+                  {`${mappingPreviewRows.length} transaction rows found`}
+                </Text>
+                {mappingPreviewRows.slice(0, 5).map((row, rowIndex) => (
+                  <Text
+                    key={`${row.dateRaw}-${rowIndex}`}
+                    style={styles.mappingPreviewLine}
+                    numberOfLines={1}>
+                    {`${row.dateRaw} · ${row.description} · ${row.debitRaw ?? row.creditRaw ?? row.amountRaw ?? ''}`}
+                  </Text>
+                ))}
+                <TextInput
+                  value={templateName}
+                  onChangeText={setTemplateName}
+                  placeholder="Template name (e.g. SBI Savings)"
+                  placeholderTextColor={colors.textMuted}
+                  style={styles.templateInput}
+                />
+                <View style={styles.mappingButtons}>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={!mappingHasDate || !mappingHasAmount || savingTemplate}
+                    onPress={() => void applyMapping(false)}
+                    style={[
+                      styles.mappingSecondaryButton,
+                      (!mappingHasDate || !mappingHasAmount) &&
+                        styles.mappingButtonDisabled,
+                    ]}>
+                    <Text style={styles.mappingSecondaryText}>
+                      Use mapping
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={
+                      !mappingHasDate ||
+                      !mappingHasAmount ||
+                      savingTemplate ||
+                      !templateName.trim()
+                    }
+                    onPress={() => void applyMapping(true)}
+                    style={[
+                      styles.mappingPrimaryButton,
+                      (!mappingHasDate ||
+                        !mappingHasAmount ||
+                        !templateName.trim()) &&
+                        styles.mappingButtonDisabled,
+                    ]}>
+                    <Text style={styles.mappingPrimaryText}>
+                      {savingTemplate ? 'Saving…' : 'Save template & use'}
+                    </Text>
+                  </Pressable>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setShowMapping(false)}
+                  hitSlop={8}
+                  style={styles.mappingCancel}>
+                  <Text style={styles.mappingCancelText}>Cancel</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
             {parsed && expenses.length > 0 ? (
               <View style={styles.summaryCard}>
                 <View style={styles.summaryTop}>
@@ -346,6 +590,19 @@ export default function ImportStatementScreen() {
                     {fallbackCount === 1 ? 'expense' : 'expenses'} fell back to
                     Other — tap any category pill to adjust.
                   </Text>
+                ) : null}
+
+                {pdfPreparation && parsed.format === 'pdf' ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={openMappingPanel}
+                    hitSlop={8}>
+                    <Text style={styles.adjustColumnsText}>
+                      {pdfPreparation.template
+                        ? `Template “${pdfPreparation.template.name}” applied — Adjust columns`
+                        : 'Adjust columns'}
+                    </Text>
+                  </Pressable>
                 ) : null}
               </View>
             ) : null}
@@ -664,6 +921,135 @@ const styles = StyleSheet.create({
     color: colors.white,
     fontSize: typography.body,
     fontWeight: '700',
+  },
+  mappingCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  mappingTitle: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  mappingHint: {
+    fontSize: typography.caption,
+    lineHeight: 18,
+    color: colors.textMuted,
+  },
+  mappingColumn: {
+    gap: spacing.xs,
+    paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  mappingColumnTitle: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  mappingSamples: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  roleChip: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+  },
+  roleChipSelected: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  roleChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textMuted,
+  },
+  roleChipTextSelected: {
+    color: colors.primary,
+  },
+  mappingWarning: {
+    fontSize: typography.caption,
+    lineHeight: 18,
+    color: colors.danger,
+  },
+  mappingPreviewTitle: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.text,
+    marginTop: spacing.sm,
+  },
+  mappingPreviewLine: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
+  },
+  templateInput: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    fontSize: typography.body,
+    color: colors.text,
+    marginTop: spacing.sm,
+  },
+  mappingButtons: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  mappingPrimaryButton: {
+    flex: 1,
+    alignItems: 'center',
+    borderRadius: radius.md,
+    paddingVertical: spacing.md,
+    backgroundColor: colors.primary,
+  },
+  mappingPrimaryText: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.white,
+  },
+  mappingSecondaryButton: {
+    flex: 1,
+    alignItems: 'center',
+    borderRadius: radius.md,
+    paddingVertical: spacing.md,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+  },
+  mappingSecondaryText: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  mappingButtonDisabled: {
+    opacity: 0.45,
+  },
+  mappingCancel: {
+    alignSelf: 'center',
+    paddingVertical: spacing.xs,
+  },
+  mappingCancelText: {
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.textMuted,
+  },
+  adjustColumnsText: {
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.primary,
+    marginTop: spacing.xs,
   },
   diagnosticsCard: {
     backgroundColor: colors.surface,
