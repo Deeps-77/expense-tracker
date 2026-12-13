@@ -1,18 +1,118 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { useMigrations } from 'drizzle-orm/expo-sqlite/migrator';
+import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
+import { db } from '@/db/client';
+import migrations from '@/db/migrations/migrations';
+import { seedDefaultCategories } from '@/features/categories/repository';
+import { colors, spacing, typography } from '@/ui/theme';
 
-SplashScreen.preventAutoHideAsync();
+SplashScreen.preventAutoHideAsync().catch(() => {
+  // Splash screen was already prevented from hiding (e.g. Fast Refresh).
+});
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+export default function RootLayout() {
+  const { success, error } = useMigrations(db, migrations);
+  const [seedError, setSeedError] = useState<Error | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    if (!success) {
+      return;
+    }
+
+    let cancelled = false;
+
+    seedDefaultCategories()
+      .then(() => {
+        if (!cancelled) {
+          setReady(true);
+        }
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) {
+          setSeedError(
+            reason instanceof Error ? reason : new Error(String(reason)),
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [success]);
+
+  const failure = error ?? seedError;
+
+  useEffect(() => {
+    if (ready || failure) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [ready, failure]);
+
+  if (failure) {
+    return (
+      <View style={styles.centered}>
+        <Text style={styles.errorTitle}>Database could not start</Text>
+        <Text style={styles.errorMessage}>{failure.message}</Text>
+      </View>
+    );
+  }
+
+  if (!ready) {
+    return (
+      <View style={styles.centered}>
+        <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
+
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
-    </ThemeProvider>
+    <>
+      <StatusBar style="dark" />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: colors.background },
+        }}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen
+          name="add"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Add expense',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+      </Stack>
+    </>
   );
 }
+
+const styles = StyleSheet.create({
+  centered: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.background,
+    padding: spacing.xl,
+  },
+  errorTitle: {
+    fontSize: typography.heading,
+    fontWeight: '700',
+    color: colors.text,
+    marginBottom: spacing.sm,
+    textAlign: 'center',
+  },
+  errorMessage: {
+    fontSize: typography.body,
+    color: colors.textMuted,
+    textAlign: 'center',
+  },
+});

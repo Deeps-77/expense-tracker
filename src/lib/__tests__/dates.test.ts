@@ -1,0 +1,30 @@
+import {
+  formatDayLabel,
+  formatMonthLabel,
+  monthKeyOf,
+  monthStart,
+  nextMonthStart,
+  toDateKey,
+} from '../dates';
+
+describe('date keys', () => {
+  it('formats local calendar dates without timezone drift', () => {
+    // 23:30 local — must still be the same calendar day.
+    const lateEvening = new Date(2026, 0, 5, 23, 30);
+    expect(toDateKey(lateEvening)).toBe('2026-01-05');
+    expect(monthKeyOf(lateEvening)).toBe('2026-01');
+  });
+
+  it('handles month boundaries', () => {
+    expect(monthStart('2026-02')).toBe('2026-02-01');
+    expect(nextMonthStart('2026-02')).toBe('2026-03-01');
+    expect(nextMonthStart('2026-12')).toBe('2027-01-01');
+  });
+});
+
+describe('labels', () => {
+  it('formats month and day labels', () => {
+    expect(formatMonthLabel('2026-01', 'en-US')).toBe('January 2026');
+    expect(formatDayLabel('2026-01-05', 'en-US')).toBe('Mon, Jan 5');
+  });
+});

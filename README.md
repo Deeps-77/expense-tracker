@@ -1,56 +1,133 @@
-# Welcome to your Expo app 👋
+# Expense Tracker
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Android-first, local-first expense tracker built with Expo (SDK 58), React Native, TypeScript, Drizzle ORM, and SQLite.
 
-## Get started
+**Current status: Milestone 1** — project scaffold, data layer, default categories, and a working vertical slice (add an expense → it appears on the Home screen). The schema is designed to be sync-ready even though sync itself is not enabled yet.
 
-1. Install dependencies
+## Stack
 
-   ```bash
-   npm install
-   ```
+| Layer | Choice |
+| --- | --- |
+| Framework | Expo SDK 58 + React Native 0.88, TypeScript (strict) |
+| Navigation | Expo Router (JavaScript tabs + Stack modal) |
+| Database | SQLite via `expo-sqlite`, Drizzle ORM, drizzle-kit migrations |
+| IDs | Client-generated UUID v4 (`expo-crypto`) |
+| Testing | Jest 30 + `jest-expo` |
 
-2. Start the app
+## Getting started
 
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+**Prerequisites:** Node.js 20+ (developed on Node 26), npm, Git, and the [Expo Go](https://expo.dev/go) app on an Android phone.
 
 ```bash
-npm run reset-project
+git clone https://github.com/deeps-77/expense-tracker.git
+cd expense-tracker
+npm install
+npx expo start
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Install **Expo Go** on an Android phone and scan the QR code. No Android Studio or native build is required for this milestone — `expo-sqlite`, `expo-crypto`, and vector icons are all bundled in Expo Go.
 
-### Other setup steps
+## Scripts
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```bash
+npm start             # start the dev server
+npm run android       # start and open on an Android emulator/device
+npm run typecheck     # tsc --noEmit
+npm run lint          # ESLint (Expo flat config)
+npm test              # Jest unit tests
+npm run db:generate   # generate a migration after changing the schema
+```
 
-## Learn more
+## Collaborating
 
-To learn more about developing your project with Expo, look at the following resources:
+The repository is private by default. The owner can invite teammates via **GitHub → Settings → Collaborators → Add people**.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+**Workflow**
 
-## Join the community
+1. Pull the latest `main` and create a feature branch, e.g. `git checkout -b feat/date-picker`.
+2. Keep changes focused and run `npm run typecheck && npm run lint && npm test` before pushing.
+3. Open a pull request and get one review before merging.
+4. Prefer squash merges so `main` stays readable.
 
-Join our community of developers creating universal apps.
+**Rules of the road**
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+- Never hand-edit files under `src/db/migrations/` — edit `src/db/schema.ts` and run `npm run db:generate`.
+- Screens go through repositories in `src/features/*`; no SQL in components.
+- The money/date invariants in [Data model](#data-model) are non-negotiable.
+- Never commit `node_modules`, `.expo`, `dist`, or credentials.
+
+**Testing on a phone**
+
+Each developer runs `npx expo start` on their own machine and scans the QR code with Expo Go. If you are not on the same Wi-Fi, use `npx expo start --tunnel`. The app is local-first, so every device keeps its own SQLite database during development — data is not shared between teammates.
+
+## Project structure
+
+```
+src/
+  app/                        # Expo Router routes only
+    _layout.tsx               # Stack + migration/seed gate
+    (tabs)/_layout.tsx        # JS tab bar
+    (tabs)/index.tsx          # Home: month total + transactions
+    (tabs)/insights.tsx       # placeholder (M4)
+    (tabs)/settings.tsx
+    add.tsx                   # add-expense modal
+  db/
+    schema.ts                 # Drizzle table definitions
+    client.ts                 # SQLite connection (WAL, FK, change listener)
+    migrations/               # generated by drizzle-kit — commit these
+  features/
+    transactions/repository.ts
+    categories/repository.ts  # default-category seed (idempotent)
+    budgets/repository.ts
+  lib/
+    money.ts                  # parse/format integer minor units
+    dates.ts                  # local calendar-date helpers
+    constants.ts
+  ui/theme.ts                 # colors, spacing, radii, type scale
+```
+
+## Data model
+
+- `transactions` — `amount_minor` (integer cents), `currency`, `category_id`, `occurred_on` (`YYYY-MM-DD`), `note`, timestamps, `deleted_at`
+- `categories` — name, emoji, color, sort order, timestamps, `deleted_at`
+- `budgets` — month key (`YYYY-MM`) primary key, limit in minor units
+- `settings` — key/value
+
+**Rules that keep the app correct and sync-ready:**
+
+1. Money is always stored as integer minor units. Never use floats.
+2. Expense dates are local calendar strings, not timestamps — no timezone drift at month boundaries.
+3. All IDs are client-generated UUIDs (no autoincrement), so rows can be created offline and merged later.
+4. Deletes are soft. Reads filter `deleted_at IS NULL`.
+5. Screens never write SQL directly — they call repositories in `src/features/*`.
+6. Every syncable table has `created_at` / `updated_at` (epoch ms).
+
+## Migrations
+
+Edit `src/db/schema.ts`, then:
+
+```bash
+npm run db:generate
+```
+
+This produces SQL in `src/db/migrations/` plus a `migrations.js` bundle. Commit all generated files. Migrations are applied at startup by `useMigrations` in `src/app/_layout.tsx`; the app shows a loading state until they finish and the default categories are seeded.
+
+The `.sql` import pipeline requires both `babel.config.js` (`babel-plugin-inline-import`) and `metro.config.js` (adds `sql` to source extensions).
+
+## Roadmap
+
+- [x] **M0** Project setup, TypeScript, router, theme
+- [x] **M1** Schema, migrations, seed, repositories, add + list vertical slice, unit tests
+- [ ] **M2** Edit/delete UI, category management, date picker
+- [ ] **M3** Month navigation, search, filters
+- [ ] **M4** Insights charts (category donut, daily trend)
+- [ ] **M5** Monthly budgets + progress
+- [ ] **M6** CSV export, daily reminder, settings
+- [ ] **M7** App icon, EAS Build (APK/AAB), Play Console release
+
+## Known next steps
+
+- Add a real date picker (`@react-native-community/datetimepicker`, included in Expo Go).
+- Make currency configurable through the `settings` table (default is `USD` in `src/lib/constants.ts`).
+- Replace the Expo template icon/splash assets before releasing.
+- `drizzle-orm@0.45.4` is stable v0; Drizzle v1 is in RC. Upgrade deliberately, not automatically.
