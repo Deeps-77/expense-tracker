@@ -38,17 +38,21 @@ export function nextMonthStart(monthKey: string): string {
   return `${nextYear}-${String(nextMonth).padStart(2, '0')}-01`;
 }
 
+/** Converts a "YYYY-MM-DD" key into a local Date at midnight (no UTC shift). */
+export function dateKeyToDate(dateKey: string): Date {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
 export function formatMonthLabel(monthKey: string, locale?: string): string {
-  const [year, month] = monthKey.split('-').map(Number);
-  return new Date(year, month - 1, 1).toLocaleDateString(locale, {
+  return dateKeyToDate(`${monthKey}-01`).toLocaleDateString(locale, {
     month: 'long',
     year: 'numeric',
   });
 }
 
 export function formatDayLabel(dateKey: string, locale?: string): string {
-  const [year, month, day] = dateKey.split('-').map(Number);
-  return new Date(year, month - 1, day).toLocaleDateString(locale, {
+  return dateKeyToDate(dateKey).toLocaleDateString(locale, {
     weekday: 'short',
     month: 'short',
     day: 'numeric',

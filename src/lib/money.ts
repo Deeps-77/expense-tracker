@@ -66,3 +66,12 @@ export function formatMoneyMinor(
     maximumFractionDigits: 2,
   }).format(amountMinor / MINOR_UNITS_PER_UNIT);
 }
+
+/**
+ * Formats integer minor units for an editable amount field (no currency
+ * symbol or grouping), e.g. 1234 → "12.34". Round-trips through
+ * `parseAmountToMinor`.
+ */
+export function formatAmountInput(amountMinor: number): string {
+  return (amountMinor / MINOR_UNITS_PER_UNIT).toFixed(2);
+}

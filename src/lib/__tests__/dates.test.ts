@@ -1,4 +1,5 @@
 import {
+  dateKeyToDate,
   formatDayLabel,
   formatMonthLabel,
   monthKeyOf,
@@ -19,6 +20,14 @@ describe('date keys', () => {
     expect(monthStart('2026-02')).toBe('2026-02-01');
     expect(nextMonthStart('2026-02')).toBe('2026-03-01');
     expect(nextMonthStart('2026-12')).toBe('2027-01-01');
+  });
+
+  it('round-trips calendar keys through local dates', () => {
+    const date = dateKeyToDate('2026-01-05');
+    expect(date.getFullYear()).toBe(2026);
+    expect(date.getMonth()).toBe(0);
+    expect(date.getDate()).toBe(5);
+    expect(toDateKey(date)).toBe('2026-01-05');
   });
 });
 

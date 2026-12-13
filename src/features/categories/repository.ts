@@ -1,7 +1,14 @@
-import { asc, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, max } from 'drizzle-orm';
+import { randomUUID } from 'expo-crypto';
 
 import { db } from '@/db/client';
 import { categories, type Category } from '@/db/schema';
+
+export interface CategoryInput {
+  name: string;
+  emoji: string;
+  color: string;
+}
 
 /**
  * Default categories use stable IDs so seeding is idempotent on every launch:
@@ -44,4 +51,71 @@ export async function listCategories(): Promise<Category[]> {
     .from(categories)
     .where(isNull(categories.deletedAt))
     .orderBy(asc(categories.sortOrder), asc(categories.name));
+}
+
+export async function getCategoryById(id: string): Promise<Category | null> {
+  const [row] = await db
+    .select()
+    .from(categories)
+    .where(and(eq(categories.id, id), isNull(categories.deletedAt)))
+    .limit(1);
+
+  return row ?? null;
+}
+
+export async function createCategory(input: CategoryInput): Promise<string> {
+  const name = input.name.trim();
+  if (!name) {
+    throw new Error('Category name is required');
+  }
+
+  const [highest] = await db
+    .select({ sortOrder: max(categories.sortOrder) })
+    .from(categories);
+  const now = Date.now();
+  const id = randomUUID();
+
+  await db.insert(categories).values({
+    id,
+    name,
+    emoji: input.emoji,
+    color: input.color,
+    sortOrder: (highest?.sortOrder ?? -1) + 1,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  return id;
+}
+
+export async function updateCategory(
+  id: string,
+  input: CategoryInput,
+): Promise<void> {
+  const name = input.name.trim();
+  if (!name) {
+    throw new Error('Category name is required');
+  }
+
+  await db
+    .update(categories)
+    .set({
+      name,
+      emoji: input.emoji,
+      color: input.color,
+      updatedAt: Date.now(),
+    })
+    .where(eq(categories.id, id));
+}
+
+/**
+ * Soft-deletes a category. Existing transactions keep their `category_id`
+ * and still show the old name; the category just disappears from pickers.
+ */
+export async function softDeleteCategory(id: string): Promise<void> {
+  const now = Date.now();
+  await db
+    .update(categories)
+    .set({ deletedAt: now, updatedAt: now })
+    .where(eq(categories.id, id));
 }

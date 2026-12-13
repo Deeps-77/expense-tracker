@@ -1,4 +1,8 @@
-import { formatMoneyMinor, parseAmountToMinor } from '../money';
+import {
+  formatAmountInput,
+  formatMoneyMinor,
+  parseAmountToMinor,
+} from '../money';
 
 describe('parseAmountToMinor', () => {
   it.each([
@@ -39,5 +43,22 @@ describe('formatMoneyMinor', () => {
     expect(formatMoneyMinor(1234, 'USD', 'en-US')).toBe('$12.34');
     expect(formatMoneyMinor(50, 'USD', 'en-US')).toBe('$0.50');
     expect(formatMoneyMinor(100_00, 'USD', 'en-US')).toBe('$100.00');
+  });
+});
+
+describe('formatAmountInput', () => {
+  it('formats minor units for the editable amount field', () => {
+    expect(formatAmountInput(1234)).toBe('12.34');
+    expect(formatAmountInput(50)).toBe('0.50');
+    expect(formatAmountInput(100_00)).toBe('100.00');
+  });
+
+  it('round-trips through parseAmountToMinor', () => {
+    for (const minor of [1, 29, 50, 1234, 99_999_999_999]) {
+      expect(parseAmountToMinor(formatAmountInput(minor))).toEqual({
+        ok: true,
+        amountMinor: minor,
+      });
+    }
   });
 });

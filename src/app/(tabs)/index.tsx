@@ -128,9 +128,16 @@ export default function HomeScreen() {
         )}
         renderItem={({ item }) => (
           <Pressable
+            onPress={() =>
+              router.push({
+                pathname: '/edit/[id]',
+                params: { id: item.id },
+              })
+            }
             onLongPress={() => confirmDelete(item)}
             delayLongPress={350}
-            accessibilityHint="Long press to delete"
+            accessibilityRole="button"
+            accessibilityHint="Tap to edit, long press to delete"
             style={({ pressed }) => [
               styles.row,
               pressed && styles.rowPressed,

@@ -2,7 +2,11 @@ import { and, desc, eq, gte, isNull, lt } from 'drizzle-orm';
 import { randomUUID } from 'expo-crypto';
 
 import { db } from '@/db/client';
-import { categories, transactions } from '@/db/schema';
+import {
+  categories,
+  transactions,
+  type Transaction,
+} from '@/db/schema';
 import { monthStart, nextMonthStart } from '@/lib/dates';
 
 export interface NewTransactionInput {
@@ -12,6 +16,13 @@ export interface NewTransactionInput {
   note?: string | null;
   currency: string;
   type?: 'expense' | 'income';
+}
+
+export interface UpdateTransactionInput {
+  amountMinor: number;
+  categoryId: string | null;
+  occurredOn: string;
+  note?: string | null;
 }
 
 export async function addTransaction(
@@ -35,12 +46,40 @@ export async function addTransaction(
   return id;
 }
 
+export async function updateTransaction(
+  id: string,
+  input: UpdateTransactionInput,
+): Promise<void> {
+  await db
+    .update(transactions)
+    .set({
+      amountMinor: input.amountMinor,
+      categoryId: input.categoryId,
+      occurredOn: input.occurredOn,
+      note: input.note?.trim() || null,
+      updatedAt: Date.now(),
+    })
+    .where(eq(transactions.id, id));
+}
+
 export async function softDeleteTransaction(id: string): Promise<void> {
   const now = Date.now();
   await db
     .update(transactions)
     .set({ deletedAt: now, updatedAt: now })
     .where(eq(transactions.id, id));
+}
+
+export async function getTransactionById(
+  id: string,
+): Promise<Transaction | null> {
+  const [row] = await db
+    .select()
+    .from(transactions)
+    .where(and(eq(transactions.id, id), isNull(transactions.deletedAt)))
+    .limit(1);
+
+  return row ?? null;
 }
 
 export async function listTransactionsForMonth(monthKey: string) {

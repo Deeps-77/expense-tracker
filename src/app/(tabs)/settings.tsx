@@ -1,5 +1,13 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
-import { StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { DEFAULT_CURRENCY } from '@/lib/constants';
@@ -15,9 +23,43 @@ const INFO_ROWS = [
 export default function SettingsScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <View style={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}>
         <Text style={styles.title}>Settings</Text>
 
+        <Text style={styles.sectionLabel}>Preferences</Text>
+        <View style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Manage categories"
+            onPress={() => router.push('/categories')}
+            style={({ pressed }) => [
+              styles.row,
+              pressed && styles.rowPressed,
+            ]}>
+            <View style={styles.rowLead}>
+              <View style={styles.iconCircle}>
+                <Ionicons
+                  name="pricetags-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.label}>Categories</Text>
+                <Text style={styles.hint}>Add, rename, or remove</Text>
+              </View>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+        </View>
+
+        <Text style={styles.sectionLabel}>About</Text>
         <View style={styles.card}>
           {INFO_ROWS.map((row, index) => (
             <View
@@ -37,7 +79,7 @@ export default function SettingsScreen() {
           UUIDs and soft deletes, so cloud sync can be added later without a
           migration.
         </Text>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -48,16 +90,24 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   content: {
-    flex: 1,
     padding: spacing.lg,
+    paddingBottom: spacing.xxl,
   },
   title: {
     marginTop: spacing.md,
-    marginBottom: spacing.xl,
     fontSize: typography.title,
     fontWeight: '800',
     color: colors.text,
     letterSpacing: -0.5,
+  },
+  sectionLabel: {
+    marginTop: spacing.xl,
+    marginBottom: spacing.sm,
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
   },
   card: {
     backgroundColor: colors.surface,
@@ -70,15 +120,41 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: spacing.lg,
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  rowPressed: {
+    opacity: 0.6,
   },
   rowDivider: {
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
+  rowLead: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  rowText: {
+    flex: 1,
+    gap: 2,
+  },
+  iconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   label: {
     fontSize: typography.body,
     color: colors.text,
+  },
+  hint: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
   },
   value: {
     fontSize: typography.body,

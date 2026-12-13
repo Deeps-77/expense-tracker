@@ -90,6 +90,39 @@ export default function RootLayout() {
             headerShadowVisible: false,
           }}
         />
+        <Stack.Screen
+          name="edit/[id]"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Edit expense',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="categories"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Categories',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="category-form"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Category',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
       </Stack>
     </>
   );
