@@ -40,7 +40,7 @@ npm run db:generate   # generate a migration after changing the schema
 
 ## Collaborating
 
-The repository is private by default. The owner can invite teammates via **GitHub → Settings → Collaborators → Add people**.
+The repository is public, but only invited collaborators can push to it. The owner can add teammates via **GitHub → Settings → Collaborators → Add people**.
 
 **Workflow**
 
