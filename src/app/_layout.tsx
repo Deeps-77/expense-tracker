@@ -8,11 +8,15 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { db } from '@/db/client';
 import migrations from '@/db/migrations/migrations';
 import { seedDefaultCategories } from '@/features/categories/repository';
+import { registerNotificationHandler } from '@/features/reminders/notifications';
 import { colors, spacing, typography } from '@/ui/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {
   // Splash screen was already prevented from hiding (e.g. Fast Refresh).
 });
+
+// Local reminders must render even when the app is in the foreground.
+registerNotificationHandler();
 
 export default function RootLayout() {
   const { success, error } = useMigrations(db, migrations);
@@ -140,6 +144,28 @@ export default function RootLayout() {
             presentation: 'modal',
             headerShown: true,
             title: 'Category',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="reminder"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Daily reminder',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="export"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Export CSV',
             headerTintColor: colors.text,
             headerStyle: { backgroundColor: colors.surface },
             headerShadowVisible: false,

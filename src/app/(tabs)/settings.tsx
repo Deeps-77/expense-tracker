@@ -10,6 +10,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { formatReminderTime } from '@/features/reminders/reminder';
+import { useReminderSettings } from '@/features/reminders/useReminderSettings';
 import { useCurrency } from '@/features/settings/useCurrency';
 import { currentMonthKey } from '@/lib/dates';
 import { colors, radius, spacing, typography } from '@/ui/theme';
@@ -22,6 +24,7 @@ const INFO_ROWS = [
 
 export default function SettingsScreen() {
   const currency = useCurrency();
+  const reminder = useReminderSettings();
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -98,6 +101,40 @@ export default function SettingsScreen() {
 
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="Daily reminder settings"
+            onPress={() => router.push('/reminder')}
+            style={({ pressed }) => [
+              styles.row,
+              styles.rowDivider,
+              pressed && styles.rowPressed,
+            ]}>
+            <View style={styles.rowLead}>
+              <View style={styles.iconCircle}>
+                <Ionicons
+                  name="notifications-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.label}>Daily reminder</Text>
+                <Text style={styles.hint}>A daily nudge to log expenses</Text>
+              </View>
+            </View>
+            <Text style={styles.value}>
+              {reminder.enabled
+                ? formatReminderTime(reminder.hour, reminder.minute)
+                : 'Off'}
+            </Text>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
             accessibilityLabel="Manage categories"
             onPress={() => router.push('/categories')}
             style={({ pressed }) => [
@@ -115,6 +152,39 @@ export default function SettingsScreen() {
               <View style={styles.rowText}>
                 <Text style={styles.label}>Categories</Text>
                 <Text style={styles.hint}>Add, rename, or remove</Text>
+              </View>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+        </View>
+
+        <Text style={styles.sectionLabel}>Data</Text>
+        <View style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Export transactions as CSV"
+            onPress={() => router.push('/export')}
+            style={({ pressed }) => [
+              styles.row,
+              pressed && styles.rowPressed,
+            ]}>
+            <View style={styles.rowLead}>
+              <View style={styles.iconCircle}>
+                <Ionicons
+                  name="download-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.label}>Export CSV</Text>
+                <Text style={styles.hint}>
+                  Share a spreadsheet of transactions
+                </Text>
               </View>
             </View>
             <Ionicons
