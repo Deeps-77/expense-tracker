@@ -55,7 +55,20 @@ npm run typecheck     # tsc --noEmit
 npm run lint          # ESLint (Expo flat config)
 npm test              # Jest unit tests
 npm run db:generate   # generate a migration after changing the schema
+npm run build:apk     # EAS cloud build → installable Android APK
+npm run build:aab     # EAS cloud build → Play Store app bundle
 ```
+
+## Building an APK
+
+The Android package is `com.deeps77.expensetracker`; it is permanent once the app is published. Builds run in the cloud with EAS, so no Android Studio is required.
+
+```bash
+npx eas-cli@latest login   # one-time, uses your Expo account
+npm run build:apk
+```
+
+The first build asks EAS to generate an Android keystore — accept it and let EAS store the credentials. When the build finishes, open the printed URL, download the `.apk`, and install it on an Android phone (allow "install unknown apps" if prompted). `eas.json` defines the `preview` profile as an APK and the `production` profile as an AAB for Google Play.
 
 ## Collaborating
 
