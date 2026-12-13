@@ -100,6 +100,7 @@ export default function EditTransactionScreen() {
   return (
     <TransactionForm
       key={transaction.id}
+      currency={transaction.currency}
       initialAmountMinor={transaction.amountMinor}
       initialCategoryId={transaction.categoryId}
       initialOccurredOn={transaction.occurredOn}

@@ -44,6 +44,11 @@ describe('formatMoneyMinor', () => {
     expect(formatMoneyMinor(50, 'USD', 'en-US')).toBe('$0.50');
     expect(formatMoneyMinor(100_00, 'USD', 'en-US')).toBe('$100.00');
   });
+
+  it('formats Indian rupees', () => {
+    expect(formatMoneyMinor(1234, 'INR', 'en-IN')).toBe('₹12.34');
+    expect(formatMoneyMinor(1_234_56, 'INR', 'en-IN')).toBe('₹1,234.56');
+  });
 });
 
 describe('formatAmountInput', () => {

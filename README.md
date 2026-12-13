@@ -2,7 +2,7 @@
 
 Android-first, local-first expense tracker built with Expo (SDK 58), React Native, TypeScript, Drizzle ORM, and SQLite.
 
-**Current status: Milestone 2** — scaffold, sync-ready data layer, add/edit/delete expenses, native date picker, and category management. The schema is designed to be sync-ready even though sync itself is not enabled yet.
+**Current status: Milestone 2** — scaffold, sync-ready data layer, add/edit/delete expenses, native date picker, category management, and a configurable currency (INR/USD/EUR/GBP). The schema is designed to be sync-ready even though sync itself is not enabled yet.
 
 ## Stack
 
@@ -34,6 +34,7 @@ Install **Expo Go** on an Android phone and scan the QR code. No Android Studio 
 - **Delete** — tap **Delete expense** on the edit screen, or long-press a row on Home.
 - **Categories** — **Settings → Categories** to add, rename, recolor, or delete categories. Deleting a category hides it from new expenses; existing expenses keep their label.
 - **Dates** — the date picker defaults to today and can backdate an expense. Home currently shows the current month only (month navigation is M3).
+- **Currency** — **Settings → Currency** switches between INR, USD, EUR, and GBP (USD is the initial default). The choice applies to new expenses; existing transactions keep the currency they were saved in. If a month has mixed currencies, Home shows a total per currency instead of adding unlike units.
 
 All deletes are soft (`deleted_at`), so nothing is physically removed — that keeps the door open for sync and tombstones later.
 
@@ -82,6 +83,7 @@ src/
     (tabs)/settings.tsx       # categories entry point + app info
     add.tsx                   # add-expense modal
     edit/[id].tsx             # edit/delete-expense modal
+    currency.tsx              # currency picker modal
     categories.tsx            # category list modal
     category-form.tsx         # new/edit-category modal
   db/
@@ -94,6 +96,8 @@ src/
     categories/repository.ts  # seed, create, update, soft delete
     categories/CategoryForm.tsx
     budgets/repository.ts
+    settings/repository.ts    # key/value settings incl. currency
+    settings/useCurrency.ts   # live currency preference
   lib/
     money.ts                  # parse/format integer minor units
     dates.ts                  # local calendar-date helpers
@@ -133,7 +137,7 @@ The `.sql` import pipeline requires both `babel.config.js` (`babel-plugin-inline
 
 - [x] **M0** Project setup, TypeScript, router, theme
 - [x] **M1** Schema, migrations, seed, repositories, add + list vertical slice, unit tests
-- [x] **M2** Edit/delete UI, category management, native date picker
+- [x] **M2** Edit/delete UI, category management, native date picker, currency selection
 - [ ] **M3** Month navigation, search, filters
 - [ ] **M4** Insights charts (category donut, daily trend)
 - [ ] **M5** Monthly budgets + progress
@@ -143,6 +147,5 @@ The `.sql` import pipeline requires both `babel.config.js` (`babel-plugin-inline
 ## Known next steps
 
 - Add month navigation so expenses backdated outside the current month are visible (M3).
-- Make currency configurable through the `settings` table (default is `USD` in `src/lib/constants.ts`).
 - Replace the Expo template icon/splash assets before releasing.
 - `drizzle-orm@0.45.4` is stable v0; Drizzle v1 is in RC. Upgrade deliberately, not automatically.

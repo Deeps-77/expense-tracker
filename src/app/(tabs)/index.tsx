@@ -15,11 +15,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { db } from '@/db/client';
 import { categories, transactions } from '@/db/schema';
+import { useCurrency } from '@/features/settings/useCurrency';
 import {
   softDeleteTransaction,
   type TransactionListItem,
 } from '@/features/transactions/repository';
-import { DEFAULT_CURRENCY } from '@/lib/constants';
 import {
   currentMonthKey,
   formatDayLabel,
@@ -38,6 +38,7 @@ interface TransactionSection {
 }
 
 export default function HomeScreen() {
+  const currency = useCurrency();
   const { data, error } = useLiveQuery(
     db
       .select({
@@ -66,10 +67,23 @@ export default function HomeScreen() {
 
   const rows = useMemo(() => data ?? [], [data]);
 
-  const totalMinor = useMemo(
-    () => rows.reduce((sum, row) => sum + row.amountMinor, 0),
-    [rows],
-  );
+  // A transaction keeps the currency it was saved in, so changing the
+  // preference can leave mixed currencies in one month. Sum per currency
+  // instead of pretending the minor units are all the same unit.
+  const totals = useMemo(() => {
+    const byCurrency = new Map<string, number>();
+
+    for (const row of rows) {
+      byCurrency.set(
+        row.currency,
+        (byCurrency.get(row.currency) ?? 0) + row.amountMinor,
+      );
+    }
+
+    return Array.from(byCurrency.entries()).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
+  }, [rows]);
 
   const sections = useMemo<TransactionSection[]>(() => {
     const byDay = new Map<string, TransactionListItem[]>();
@@ -110,9 +124,17 @@ export default function HomeScreen() {
           <View style={styles.header}>
             <Text style={styles.monthLabel}>{formatMonthLabel(MONTH)}</Text>
             <Text style={styles.totalLabel}>Spent this month</Text>
-            <Text style={styles.total}>
-              {formatMoneyMinor(totalMinor, DEFAULT_CURRENCY)}
-            </Text>
+            {totals.length === 0 ? (
+              <Text style={styles.total}>
+                {formatMoneyMinor(0, currency)}
+              </Text>
+            ) : (
+              totals.map(([code, amount]) => (
+                <Text key={code} style={styles.total}>
+                  {formatMoneyMinor(amount, code)}
+                </Text>
+              ))
+            )}
             <Text style={styles.count}>
               {rows.length === 0
                 ? 'No expenses yet'

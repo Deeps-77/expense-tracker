@@ -15,7 +15,6 @@ import {
 
 import { db } from '@/db/client';
 import { categories } from '@/db/schema';
-import { DEFAULT_CURRENCY } from '@/lib/constants';
 import {
   dateKeyToDate,
   formatDayLabel,
@@ -44,6 +43,8 @@ export interface TransactionFormValues {
 }
 
 interface TransactionFormProps {
+  /** Currency code shown on the amount field, e.g. "INR". */
+  currency: string;
   initialAmountMinor?: number;
   initialCategoryId?: string | null;
   initialOccurredOn?: string;
@@ -55,6 +56,7 @@ interface TransactionFormProps {
 }
 
 export function TransactionForm({
+  currency,
   initialAmountMinor,
   initialCategoryId,
   initialOccurredOn,
@@ -139,7 +141,7 @@ export function TransactionForm({
         style={styles.flex}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled">
-        <Text style={styles.amountLabel}>Amount ({DEFAULT_CURRENCY})</Text>
+        <Text style={styles.amountLabel}>Amount ({currency})</Text>
         <TextInput
           autoFocus={autoFocusAmount}
           value={amount}

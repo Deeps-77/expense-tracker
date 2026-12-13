@@ -10,17 +10,18 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { DEFAULT_CURRENCY } from '@/lib/constants';
+import { useCurrency } from '@/features/settings/useCurrency';
 import { colors, radius, spacing, typography } from '@/ui/theme';
 
 const INFO_ROWS = [
-  { label: 'Currency', value: DEFAULT_CURRENCY },
   { label: 'Storage', value: 'On device · SQLite' },
   { label: 'Sync', value: 'Not enabled' },
   { label: 'Version', value: Constants.expoConfig?.version ?? '1.0.0' },
 ] as const;
 
 export default function SettingsScreen() {
+  const currency = useCurrency();
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView
@@ -30,6 +31,36 @@ export default function SettingsScreen() {
 
         <Text style={styles.sectionLabel}>Preferences</Text>
         <View style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Currency: ${currency}. Tap to change.`}
+            onPress={() => router.push('/currency')}
+            style={({ pressed }) => [
+              styles.row,
+              styles.rowDivider,
+              pressed && styles.rowPressed,
+            ]}>
+            <View style={styles.rowLead}>
+              <View style={styles.iconCircle}>
+                <Ionicons
+                  name="cash-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.label}>Currency</Text>
+                <Text style={styles.hint}>Used for new expenses</Text>
+              </View>
+            </View>
+            <Text style={styles.value}>{currency}</Text>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Manage categories"

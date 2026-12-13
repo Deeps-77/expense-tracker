@@ -102,6 +102,17 @@ export default function RootLayout() {
           }}
         />
         <Stack.Screen
+          name="currency"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Currency',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
           name="categories"
           options={{
             presentation: 'modal',
