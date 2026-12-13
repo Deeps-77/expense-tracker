@@ -12,6 +12,14 @@ export type ParseAmountResult =
   | { ok: true; amountMinor: number }
   | { ok: false; error: AmountParseError };
 
+/** User-facing messages for every parse failure, shared by all amount forms. */
+export const AMOUNT_ERROR_MESSAGES: Record<AmountParseError, string> = {
+  empty: 'Enter an amount first.',
+  invalid: 'Use a number like 12.50.',
+  zero: 'Amount must be greater than zero.',
+  too_large: 'That amount is too large.',
+};
+
 /**
  * Parses user input into integer minor units (cents).
  *

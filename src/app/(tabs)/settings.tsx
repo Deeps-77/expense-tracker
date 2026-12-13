@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useCurrency } from '@/features/settings/useCurrency';
+import { currentMonthKey } from '@/lib/dates';
 import { colors, radius, spacing, typography } from '@/ui/theme';
 
 const INFO_ROWS = [
@@ -54,6 +55,40 @@ export default function SettingsScreen() {
               </View>
             </View>
             <Text style={styles.value}>{currency}</Text>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Set monthly budget"
+            onPress={() =>
+              router.push({
+                pathname: '/budget',
+                params: { month: currentMonthKey() },
+              })
+            }
+            style={({ pressed }) => [
+              styles.row,
+              styles.rowDivider,
+              pressed && styles.rowPressed,
+            ]}>
+            <View style={styles.rowLead}>
+              <View style={styles.iconCircle}>
+                <Ionicons
+                  name="flag-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.label}>Monthly budget</Text>
+                <Text style={styles.hint}>Set a limit and track progress</Text>
+              </View>
+            </View>
             <Ionicons
               name="chevron-forward"
               size={18}

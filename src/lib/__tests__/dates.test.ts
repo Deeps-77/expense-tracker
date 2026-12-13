@@ -2,6 +2,7 @@ import {
   dateKeyToDate,
   formatDayLabel,
   formatMonthLabel,
+  isMonthKey,
   monthKeyOf,
   monthStart,
   nextMonthStart,
@@ -36,6 +37,16 @@ describe('date keys', () => {
     expect(date.getMonth()).toBe(0);
     expect(date.getDate()).toBe(5);
     expect(toDateKey(date)).toBe('2026-01-05');
+  });
+
+  it('validates month keys for route params', () => {
+    expect(isMonthKey('2026-01')).toBe(true);
+    expect(isMonthKey('2026-12')).toBe(true);
+    expect(isMonthKey('2026-13')).toBe(false);
+    expect(isMonthKey('2026-00')).toBe(false);
+    expect(isMonthKey('2026-1')).toBe(false);
+    expect(isMonthKey('2026-01-05')).toBe(false);
+    expect(isMonthKey(undefined)).toBe(false);
   });
 });
 

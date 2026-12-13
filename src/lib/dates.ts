@@ -26,6 +26,11 @@ export function currentMonthKey(): string {
   return monthKeyOf(new Date());
 }
 
+/** True when `value` is a valid "YYYY-MM" month key. */
+export function isMonthKey(value: string | null | undefined): value is string {
+  return value != null && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+}
+
 export function monthStart(monthKey: string): string {
   return `${monthKey}-01`;
 }

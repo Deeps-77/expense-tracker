@@ -15,6 +15,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { categoriesQuery } from '@/features/categories/repository';
+import { BudgetSummaryCard } from '@/features/budgets/BudgetSummaryCard';
+import { budgetQuery } from '@/features/budgets/repository';
 import { useCurrency } from '@/features/settings/useCurrency';
 import {
   hasActiveFilters,
@@ -66,6 +68,12 @@ export default function HomeScreen() {
   const { data: categoryData } = useLiveQuery(categoriesQuery());
   const categoryRows = useMemo(() => categoryData ?? [], [categoryData]);
 
+  const { data: budgetData } = useLiveQuery(budgetQuery(monthKey), [monthKey]);
+  const budgetRow = budgetData?.[0];
+  // The live query keeps the previous result until the next one resolves, so
+  // ignore a row that belongs to the month we just navigated away from.
+  const budget = budgetRow?.month === monthKey ? budgetRow : null;
+
   const categoryKey = selectedCategoryIds.join(',');
   const activeMonthKey = allMonths ? null : monthKey;
 
@@ -111,6 +119,15 @@ export default function HomeScreen() {
       a.localeCompare(b),
     );
   }, [rows]);
+
+  // Budget progress only makes sense on an unfiltered, single-month view.
+  const budgetVisible =
+    !allMonths && !debouncedSearch && selectedCategoryIds.length === 0;
+  const budgetSpentMinor = budget
+    ? (totals.find(([code]) => code === budget.currency)?.[1] ?? 0)
+    : 0;
+  const hasOtherCurrencies =
+    budget != null && totals.some(([code]) => code !== budget.currency);
 
   const sections = useMemo<TransactionSection[]>(() => {
     if (rows.length === 0) {
@@ -435,6 +452,20 @@ export default function HomeScreen() {
             </Text>
             {error ? (
               <Text style={styles.errorText}>{error.message}</Text>
+            ) : null}
+            {budgetVisible ? (
+              <BudgetSummaryCard
+                budgetMinor={budget?.amountMinor ?? null}
+                spentMinor={budgetSpentMinor}
+                currency={budget?.currency ?? currency}
+                otherCurrencies={hasOtherCurrencies}
+                onPress={() =>
+                  router.push({
+                    pathname: '/budget',
+                    params: { month: monthKey },
+                  })
+                }
+              />
             ) : null}
           </View>
         }

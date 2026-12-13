@@ -2,7 +2,7 @@
 
 Android-first, local-first expense tracker built with Expo (SDK 58), React Native, TypeScript, Drizzle ORM, and SQLite.
 
-**Current status: Milestone 4** — scaffold, sync-ready data layer, add/edit/delete expenses, native date picker, category management, configurable currency (INR/USD/EUR/GBP), month navigation, search, filters, and live insights charts. The schema is designed to be sync-ready even though sync itself is not enabled yet.
+**Current status: Milestone 5** — scaffold, sync-ready data layer, add/edit/delete expenses, native date picker, category management, configurable currency (INR/USD/EUR/GBP), month navigation, search, filters, live insights charts, and monthly budgets with progress. The schema is designed to be sync-ready even though sync itself is not enabled yet.
 
 ## Stack
 
@@ -38,6 +38,7 @@ Install **Expo Go** on an Android phone and scan the QR code. No Android Studio 
 - **Search & Filters** — search expenses by note or category name, filter by one or more categories via the horizontal chip bar, and sort by newest, oldest, highest, or lowest amount.
 - **Currency** — **Settings → Currency** switches between INR, USD, EUR, and GBP (USD is the initial default). The choice applies to new expenses; existing transactions keep the currency they were saved in. If a month has mixed currencies, Home shows a total per currency instead of adding unlike units.
 - **Insights** — the Insights tab has its own month switcher, a category donut with a legend, a daily spending bar chart, and a month-over-month card. Tap a bar to see that day's total. Categories are ordered by spend, and months with more than one currency get currency chips so chart data is never mixed. The comparison only uses the selected currency and the immediately preceding month.
+- **Monthly budget** — pick a month on Home and tap **Set a monthly budget** (or use **Settings → Monthly budget** for the current month). Enter one limit; Home then shows spend against it, a progress bar, and how much is left or over. The bar turns amber at 80% and red when the limit is exceeded. A budget keeps the currency it was saved in, and only expenses in that currency count toward it.
 
 All deletes are soft (`deleted_at`), so nothing is physically removed — that keeps the door open for sync and tombstones later.
 
@@ -87,6 +88,7 @@ src/
     add.tsx                   # add-expense modal
     edit/[id].tsx             # edit/delete-expense modal
     currency.tsx              # currency picker modal
+    budget.tsx                # set/remove a month's budget
     categories.tsx            # category list modal
     category-form.tsx         # new/edit-category modal
   db/
@@ -103,7 +105,10 @@ src/
     insights/CategoryDonut.tsx
     insights/DailyTrendChart.tsx
     insights/MonthChangeCard.tsx
-    budgets/repository.ts
+    budgets/repository.ts     # live budget lookup, upsert, soft delete
+    budgets/progress.ts       # pure spend-vs-budget math and thresholds
+    budgets/BudgetSummaryCard.tsx
+    budgets/BudgetForm.tsx
     settings/repository.ts    # key/value settings incl. currency
     settings/useCurrency.ts   # live currency preference
   lib/
@@ -148,12 +153,12 @@ The `.sql` import pipeline requires both `babel.config.js` (`babel-plugin-inline
 - [x] **M2** Edit/delete UI, category management, native date picker, currency selection
 - [x] **M3** Month navigation, search, filters
 - [x] **M4** Insights charts (category donut, daily trend, month-over-month)
-- [ ] **M5** Monthly budgets + progress
+- [x] **M5** Monthly budgets + progress
 - [ ] **M6** CSV export, daily reminder, settings
 - [ ] **M7** App icon, EAS Build (APK/AAB), Play Console release
 
 ## Known next steps
 
-- Add monthly budgets and progress bars (M5).
+- Add CSV export and a daily reminder (M6).
 - Replace the Expo template icon/splash assets before releasing.
 - `drizzle-orm@0.45.4` is stable v0; Drizzle v1 is in RC. Upgrade deliberately, not automatically.

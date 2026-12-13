@@ -24,16 +24,9 @@ import {
 import {
   formatAmountInput,
   parseAmountToMinor,
-  type AmountParseError,
+  AMOUNT_ERROR_MESSAGES,
 } from '@/lib/money';
 import { colors, radius, spacing, typography } from '@/ui/theme';
-
-const AMOUNT_ERRORS: Record<AmountParseError, string> = {
-  empty: 'Enter an amount first.',
-  invalid: 'Use a number like 12.50.',
-  zero: 'Amount must be greater than zero.',
-  too_large: 'That amount is too large.',
-};
 
 export interface TransactionFormValues {
   amountMinor: number;
@@ -111,7 +104,7 @@ export function TransactionForm({
 
     const parsed = parseAmountToMinor(amount);
     if (!parsed.ok) {
-      setError(AMOUNT_ERRORS[parsed.error]);
+      setError(AMOUNT_ERROR_MESSAGES[parsed.error]);
       return;
     }
 

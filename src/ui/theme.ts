@@ -13,6 +13,7 @@ export const colors = {
   primarySoft: '#EEF2FF',
   border: '#E2E8F0',
   danger: '#DC2626',
+  warning: '#D97706',
   success: '#059669',
   white: '#FFFFFF',
 } as const;

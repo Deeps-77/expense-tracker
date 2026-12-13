@@ -113,6 +113,17 @@ export default function RootLayout() {
           }}
         />
         <Stack.Screen
+          name="budget"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Monthly budget',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
           name="categories"
           options={{
             presentation: 'modal',
