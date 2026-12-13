@@ -108,7 +108,7 @@ export default function ImportStatementScreen() {
       setFileName(asset.name);
 
       const content = await readPickedAsset(asset, format);
-      const statement = parseStatementFile(
+      const statement = await parseStatementFile(
         {
           name: asset.name,
           mimeType: asset.mimeType,

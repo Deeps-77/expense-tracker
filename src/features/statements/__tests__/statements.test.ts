@@ -1,9 +1,12 @@
-import { deflate } from 'pako';
 import * as XLSX from 'xlsx';
 
 import type { Category } from '@/db/schema';
 import { parseStatementDate } from '@/features/statements/normalizer';
 import { parseStatementFile } from '@/features/statements/parseStatement';
+import type {
+  PdfTextItem,
+  PdfTextPage,
+} from '@/features/statements/parsers/pdfLayout';
 
 const TEST_CATEGORIES: Category[] = [
   { id: 'cat_food', name: 'Food & Drink', emoji: '🍔', color: '#F97316' },
@@ -22,6 +25,35 @@ const TEST_CATEGORIES: Category[] = [
   updatedAt: 1000,
   deletedAt: null,
 }));
+
+function item(
+  str: string,
+  x: number,
+  y: number,
+  width = Math.max(4, str.length * 3.2),
+): PdfTextItem {
+  return { height: 7, str, width, x, y };
+}
+
+function bankHeader(): PdfTextItem[] {
+  return [
+    item('S No.', 43, 750, 18),
+    item('Transaction', 74, 750, 39),
+    item('Date', 74, 742.5, 15),
+    item('Cheque', 136, 750, 26),
+    item('Number', 136, 742.5, 26),
+    item('Transaction Remarks', 188, 750, 70),
+    item('Withdrawal', 363, 750, 37),
+    item('Amount (INR)', 363, 742.5, 45),
+    item('Deposit Amount', 425, 750, 54),
+    item('(INR)', 425, 742.5, 17),
+    item('Balance (INR)', 486, 750, 45),
+  ];
+}
+
+function pdfBytes(): Uint8Array {
+  return new Uint8Array([1, 2, 3, 4]);
+}
 
 describe('parseStatementDate', () => {
   it('parses ISO, slash, named-month, and Excel serial dates', () => {
@@ -51,7 +83,7 @@ describe('parseStatementDate', () => {
 });
 
 describe('parseStatementFile', () => {
-  it('extracts expenses, dates, months, new categories, and Other fallbacks from CSV', () => {
+  it('extracts expenses, dates, months, new categories, and Other fallbacks from CSV', async () => {
     const csv = [
       'Account Statement,Demo Bank',
       '',
@@ -62,7 +94,7 @@ describe('parseStatementFile', () => {
       '16/11/2026,Random Corner Store,,120.00,',
     ].join('\n');
 
-    const result = parseStatementFile(
+    const result = await parseStatementFile(
       { name: 'statement.csv', textContent: csv },
       TEST_CATEGORIES,
       'INR',
@@ -104,7 +136,7 @@ describe('parseStatementFile', () => {
     });
   });
 
-  it('extracts expenses from Excel (.xlsx) workbooks', () => {
+  it('extracts expenses from Excel (.xlsx) workbooks', async () => {
     const sheet = XLSX.utils.aoa_to_sheet([
       ['Date', 'Narration', 'Amount', 'Category'],
       ['2026-10-10', 'Uber Ride', -320.25, ''],
@@ -117,7 +149,7 @@ describe('parseStatementFile', () => {
       XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer,
     );
 
-    const result = parseStatementFile(
+    const result = await parseStatementFile(
       { name: 'oct-statement.xlsx', bytes },
       TEST_CATEGORIES,
       'INR',
@@ -138,44 +170,150 @@ describe('parseStatementFile', () => {
     });
   });
 
-  it('extracts expenses from FlateDecode-compressed PDF statements', () => {
-    const contentStream = [
-      'BT',
-      '/F1 10 Tf',
-      '(12/12/2026 Starbucks Coffee 350.00 DR) Tj T*',
-      '(13/12/2026 Unknown Merchant 180.00 DR) Tj T*',
-      '(14/12/2026 Refund 100.00 CR) Tj T*',
-      'ET',
-    ].join('\n');
-    const compressed = deflate(contentStream);
+  it('reconstructs table rows from positioned PDF cells across pages', async () => {
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          item('ICICI Bank Account Statement', 40, 790, 187),
+          ...bankHeader(),
+          item('UPI/STARBUCKS COFFEE/123456', 188, 727, 119),
+          item('1', 43, 726.5, 4),
+          item('01/12/2026', 74, 726.5, 40),
+          item('350.00', 394, 726.5, 24),
+          item('12,345.67', 517, 726.5, 36),
+          item('NEFT CR ACME SALARY', 188, 710.5, 87),
+          item('2', 43, 710, 4),
+          item('02/12/2026', 74, 710, 40),
+          item('000123', 136, 710, 27),
+          item('50,000.00', 444, 710, 36),
+          item('62,345.67', 517, 710, 36),
+        ],
+      },
+      {
+        items: [
+          ...bankHeader(),
+          item('UPI/UBER RIDE/998877', 188, 727, 83),
+          item('3', 43, 726.5, 4),
+          item('03/12/2026', 74, 726.5, 40),
+          item('180.00', 394, 726.5, 24),
+          item('62,165.67', 517, 726.5, 36),
+        ],
+      },
+    ];
 
-    const header = '%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n';
-    const footer = '\nendstream\nendobj\n%%EOF';
-
-    const encoder = new TextEncoder();
-    const headerBytes = encoder.encode(header);
-    const footerBytes = encoder.encode(footer);
-    const pdfBytes = new Uint8Array(
-      headerBytes.length + compressed.length + footerBytes.length,
-    );
-    pdfBytes.set(headerBytes, 0);
-    pdfBytes.set(compressed, headerBytes.length);
-    pdfBytes.set(footerBytes, headerBytes.length + compressed.length);
-
-    const result = parseStatementFile(
-      { name: 'bank.pdf', bytes: pdfBytes },
+    const result = await parseStatementFile(
+      { name: 'bank-statement.pdf', bytes: pdfBytes() },
       TEST_CATEGORIES,
       'INR',
+      { extractPdfPages: async () => pages },
     );
 
     expect(result.format).toBe('pdf');
     expect(result.months).toEqual(['2026-12']);
     expect(result.expenses).toHaveLength(2);
     expect(result.expenses[0]).toMatchObject({
+      occurredOn: '2026-12-01',
+      amountMinor: 35000,
+      categoryId: 'cat_food',
+      note: 'UPI/STARBUCKS COFFEE/123456',
+    });
+    expect(result.expenses[1]).toMatchObject({
+      occurredOn: '2026-12-03',
+      amountMinor: 18000,
+      note: 'UPI/UBER RIDE/998877',
+    });
+    // The salary deposit must not be imported as an expense.
+    expect(result.expenses.map((expense) => expense.occurredOn)).not.toContain(
+      '2026-12-02',
+    );
+  });
+
+  it('uses running balances to classify single-amount PDF columns', async () => {
+    const header = [
+      item('Date', 74, 750, 20),
+      item('Description', 188, 750, 45),
+      item('Amount', 363, 750, 30),
+      item('Balance', 486, 750, 35),
+    ];
+    const row = (
+      serial: string,
+      date: string,
+      description: string,
+      amount: string,
+      balance: string,
+      y: number,
+    ) => [
+      item(serial, 43, y, 4),
+      item(date, 74, y, 40),
+      item(description, 188, y, 90),
+      item(amount, 394, y, 24),
+      item(balance, 517, y, 36),
+    ];
+
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          ...header,
+          // Newest first: the bank statements are in descending date order.
+          ...row('3', '03/12/2026', 'UPI/UBER RIDE', '200.00', '1,300.00', 726),
+          ...row(
+            '2',
+            '02/12/2026',
+            'NEFT CR SALARY',
+            '500.00',
+            '1,500.00',
+            710,
+          ),
+          ...row(
+            '1',
+            '01/12/2026',
+            'UPI/COFFEE',
+            '350.00',
+            '1,000.00',
+            694,
+          ),
+        ],
+      },
+    ];
+
+    const result = await parseStatementFile(
+      { name: 'amount-only.pdf', bytes: pdfBytes() },
+      TEST_CATEGORIES,
+      'INR',
+      { extractPdfPages: async () => pages },
+    );
+
+    expect(result.expenses).toHaveLength(2);
+    expect(result.expenses.map((expense) => expense.amountMinor)).toEqual([
+      20000, 35000,
+    ]);
+    expect(result.expenses.map((expense) => expense.occurredOn)).not.toContain(
+      '2026-12-02',
+    );
+  });
+
+  it('falls back to positioned text lines when no table header is found', async () => {
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          item('12/12/2026 Starbucks Coffee 350.00 DR', 10, 700),
+          item('13/12/2026 Unknown Merchant 180.00 6,170.00', 10, 680),
+        ],
+      },
+    ];
+
+    const result = await parseStatementFile(
+      { name: 'plain-lines.pdf', bytes: pdfBytes() },
+      TEST_CATEGORIES,
+      'INR',
+      { extractPdfPages: async () => pages },
+    );
+
+    expect(result.expenses).toHaveLength(2);
+    expect(result.expenses[0]).toMatchObject({
       occurredOn: '2026-12-12',
       amountMinor: 35000,
       categoryId: 'cat_food',
-      fellBackToOther: false,
     });
     expect(result.expenses[1]).toMatchObject({
       occurredOn: '2026-12-13',
@@ -185,14 +323,29 @@ describe('parseStatementFile', () => {
     });
   });
 
-  it('throws a clear error for scanned PDFs with no text streams', () => {
-    const emptyPdf = new TextEncoder().encode('%PDF-1.4\n%%EOF');
-    expect(() =>
+  it('throws a clear error for scanned PDFs with no text', async () => {
+    await expect(
       parseStatementFile(
-        { name: 'scanned.pdf', bytes: emptyPdf },
+        { name: 'scanned.pdf', bytes: pdfBytes() },
         TEST_CATEGORIES,
         'USD',
+        { extractPdfPages: async () => [{ items: [] }] },
       ),
-    ).toThrow(/No selectable text/i);
+    ).rejects.toThrow(/No selectable text/i);
+  });
+
+  it('throws an actionable error when the PDF runtime cannot open a file', async () => {
+    await expect(
+      parseStatementFile(
+        { name: 'locked.pdf', bytes: pdfBytes() },
+        TEST_CATEGORIES,
+        'INR',
+        {
+          extractPdfPages: async () => {
+            throw new Error('PasswordException');
+          },
+        },
+      ),
+    ).rejects.toThrow(/password-protected or damaged/i);
   });
 });
