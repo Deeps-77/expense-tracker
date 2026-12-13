@@ -26,6 +26,17 @@ const ENCODING_ALIASES: Record<string, SupportedEncoding> = {
   'windows-1252': 'windows-1252',
 };
 
+// Polyfill structuredClone for environments where it is unavailable or
+  // called with null options (e.g. unpdf's bundled PDF.js in bare Node).
+  if (typeof globalThis.structuredClone !== 'function') {
+    globalThis.structuredClone = (value, options) => {
+      if (options == null) {
+        return value;
+      }
+      return structuredClone(value, options);
+    };
+  }
+
 const WINDOWS_1252_CHARS: Record<number, string> = {
   0x80: '€',
   0x82: '‚',
