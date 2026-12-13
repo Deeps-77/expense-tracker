@@ -2,7 +2,7 @@
 
 Android-first, local-first expense tracker built with Expo (SDK 58), React Native, TypeScript, Drizzle ORM, and SQLite.
 
-**Current status: Milestone 3** — scaffold, sync-ready data layer, add/edit/delete expenses, native date picker, category management, configurable currency (INR/USD/EUR/GBP), month navigation, search, and filters. The schema is designed to be sync-ready even though sync itself is not enabled yet.
+**Current status: Milestone 4** — scaffold, sync-ready data layer, add/edit/delete expenses, native date picker, category management, configurable currency (INR/USD/EUR/GBP), month navigation, search, filters, and live insights charts. The schema is designed to be sync-ready even though sync itself is not enabled yet.
 
 ## Stack
 
@@ -11,6 +11,7 @@ Android-first, local-first expense tracker built with Expo (SDK 58), React Nativ
 | Framework | Expo SDK 58 + React Native 0.88, TypeScript (strict) |
 | Navigation | Expo Router (JavaScript tabs + Stack modal) |
 | Database | SQLite via `expo-sqlite`, Drizzle ORM, drizzle-kit migrations |
+| Charts | `react-native-svg` (custom donut + daily bars, no chart library) |
 | IDs | Client-generated UUID v4 (`expo-crypto`) |
 | Testing | Jest 30 + `jest-expo` |
 
@@ -25,7 +26,7 @@ npm install
 npx expo start
 ```
 
-Install **Expo Go** on an Android phone and scan the QR code. No Android Studio or native build is required for this milestone — `expo-sqlite`, `expo-crypto`, the native date picker, and vector icons are all bundled in Expo Go.
+Install **Expo Go** on an Android phone and scan the QR code. No Android Studio or native build is required for this milestone — `expo-sqlite`, `expo-crypto`, the native date picker, `react-native-svg`, and vector icons are all bundled in Expo Go.
 
 ## Using the app
 
@@ -36,6 +37,7 @@ Install **Expo Go** on an Android phone and scan the QR code. No Android Studio 
 - **Dates & Month navigation** — the date picker defaults to today and can backdate an expense. Use the month arrows (and **This month** shortcut) on Home to browse any month, or toggle **All months** in the filter panel.
 - **Search & Filters** — search expenses by note or category name, filter by one or more categories via the horizontal chip bar, and sort by newest, oldest, highest, or lowest amount.
 - **Currency** — **Settings → Currency** switches between INR, USD, EUR, and GBP (USD is the initial default). The choice applies to new expenses; existing transactions keep the currency they were saved in. If a month has mixed currencies, Home shows a total per currency instead of adding unlike units.
+- **Insights** — the Insights tab has its own month switcher, a category donut with a legend, a daily spending bar chart, and a month-over-month card. Tap a bar to see that day's total. Categories are ordered by spend, and months with more than one currency get currency chips so chart data is never mixed. The comparison only uses the selected currency and the immediately preceding month.
 
 All deletes are soft (`deleted_at`), so nothing is physically removed — that keeps the door open for sync and tombstones later.
 
@@ -80,7 +82,7 @@ src/
     _layout.tsx               # Stack + migration/seed gate
     (tabs)/_layout.tsx        # JS tab bar
     (tabs)/index.tsx          # Home: month total + transactions
-    (tabs)/insights.tsx       # placeholder (M4)
+    (tabs)/insights.tsx       # category donut + daily trend
     (tabs)/settings.tsx       # categories entry point + app info
     add.tsx                   # add-expense modal
     edit/[id].tsx             # edit/delete-expense modal
@@ -97,6 +99,10 @@ src/
     transactions/TransactionForm.tsx   # shared add/edit form + date picker
     categories/repository.ts  # seed, create, update, soft delete
     categories/CategoryForm.tsx
+    insights/aggregate.ts     # pure currency/category/daily/month comparison
+    insights/CategoryDonut.tsx
+    insights/DailyTrendChart.tsx
+    insights/MonthChangeCard.tsx
     budgets/repository.ts
     settings/repository.ts    # key/value settings incl. currency
     settings/useCurrency.ts   # live currency preference
@@ -141,13 +147,13 @@ The `.sql` import pipeline requires both `babel.config.js` (`babel-plugin-inline
 - [x] **M1** Schema, migrations, seed, repositories, add + list vertical slice, unit tests
 - [x] **M2** Edit/delete UI, category management, native date picker, currency selection
 - [x] **M3** Month navigation, search, filters
-- [ ] **M4** Insights charts (category donut, daily trend)
+- [x] **M4** Insights charts (category donut, daily trend, month-over-month)
 - [ ] **M5** Monthly budgets + progress
 - [ ] **M6** CSV export, daily reminder, settings
 - [ ] **M7** App icon, EAS Build (APK/AAB), Play Console release
 
 ## Known next steps
 
-- Implement Insights charts (category donut, daily trend) in M4.
+- Add monthly budgets and progress bars (M5).
 - Replace the Expo template icon/splash assets before releasing.
 - `drizzle-orm@0.45.4` is stable v0; Drizzle v1 is in RC. Upgrade deliberately, not automatically.

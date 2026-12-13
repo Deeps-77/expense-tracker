@@ -161,6 +161,7 @@ export function transactionsQuery(filters: TransactionFilters = {}) {
       currency: transactions.currency,
       occurredOn: transactions.occurredOn,
       note: transactions.note,
+      categoryId: transactions.categoryId,
       categoryName: categories.name,
       categoryEmoji: categories.emoji,
       categoryColor: categories.color,

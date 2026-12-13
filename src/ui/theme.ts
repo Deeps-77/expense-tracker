@@ -9,6 +9,7 @@ export const colors = {
   text: '#0F172A',
   textMuted: '#64748B',
   primary: '#4F46E5',
+  primaryMuted: '#A5B4FC',
   primarySoft: '#EEF2FF',
   border: '#E2E8F0',
   danger: '#DC2626',
