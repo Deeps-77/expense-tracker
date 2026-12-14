@@ -596,10 +596,18 @@ export function buildRowsFromMapping(
       const balance = fragment.balanceText
         ? parseMoneyMinor(fragment.balanceText)
         : null;
-      if (/\bCR\b/i.test(amountText)) {
+      const markerMatch = /(?:^|[^A-Za-z])(CR|DR)(?:[^A-Za-z]|$)/i.exec(amountText);
+      const trimmedAmount = amountText.trim();
+      if (markerMatch?.[1].toUpperCase() === 'CR') {
         classification = 'credit';
-      } else if (/\bDR\b/i.test(amountText) || /^\(.*\)$/.test(amountText.trim())) {
+      } else if (
+        markerMatch?.[1].toUpperCase() === 'DR' ||
+        /^\(.*\)$/.test(trimmedAmount) ||
+        trimmedAmount.startsWith('-')
+      ) {
         classification = 'debit';
+      } else if (trimmedAmount.startsWith('+')) {
+        classification = 'credit';
       } else if (fragment.typeText && /^(cr|credit|c)$/i.test(fragment.typeText.trim())) {
         classification = 'credit';
       } else if (fragment.typeText && /^(dr|debit|d)$/i.test(fragment.typeText.trim())) {

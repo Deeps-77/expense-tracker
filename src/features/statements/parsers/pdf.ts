@@ -23,7 +23,7 @@ const AMOUNT_TOKEN_REGEX =
  * usable column coordinates.
  */
 export function parsePdfTextLines(lines: readonly string[]): RawStatementRow[] {
-  const rows: RawStatementRow[] = [];
+  const staged: { amountRaw: string; dateRaw: string; description: string }[] = [];
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -68,20 +68,45 @@ export function parsePdfTextLines(lines: readonly string[]): RawStatementRow[] {
 
     const firstAmountIndex = amountMatches[0].index ?? rest.length;
     const description = rest.slice(0, firstAmountIndex).trim();
-    const amountRaw = chosen[0].trim();
-    // Only the chosen amount's own marker counts — a "CR" elsewhere in the
-    // narration (e.g. "CREDIT CARD PAYMENT") must not flip the direction.
-    const isCredit = /\bCR\b/i.test(amountRaw);
 
-    rows.push({
-      amountRaw,
+    staged.push({
+      amountRaw: chosen[0].trim(),
       dateRaw,
       description: description || 'PDF statement item',
-      typeRaw: isCredit ? 'credit' : 'debit',
     });
   }
 
-  return rows;
+  // Direction rules, in priority order: the chosen amount's own Dr/Cr
+  // marker (spaced or attached — a "CR" elsewhere in the narration, e.g.
+  // "CREDIT CARD PAYMENT", must not count), then an explicit +/- sign, then
+  // the signed-column convention (negatives alongside positives are debits,
+  // positives are credits). Anything else defaults to debit.
+  const hasNegative = staged.some((row) =>
+    /^-|^-?\(/.test(row.amountRaw.replace(/[₹$€£]/g, '').trim()),
+  );
+  const hasPositive = staged.some((row) => {
+    const token = row.amountRaw.replace(/[₹$€£]/g, '').trim();
+    return /^\d/.test(token);
+  });
+  const hasMixedSignedAmounts = hasNegative && hasPositive;
+
+  return staged.map((row) => {
+    const marker = /(?:^|[^A-Za-z])(CR|DR)(?:[^A-Za-z]|$)/i.exec(row.amountRaw);
+    const token = row.amountRaw.replace(/[₹$€£]/g, '').trim();
+    let typeRaw = 'debit';
+    if (marker?.[1].toUpperCase() === 'CR') {
+      typeRaw = 'credit';
+    } else if (marker?.[1].toUpperCase() === 'DR') {
+      typeRaw = 'debit';
+    } else if (token.startsWith('-') || token.startsWith('(')) {
+      typeRaw = 'debit';
+    } else if (token.startsWith('+')) {
+      typeRaw = 'credit';
+    } else if (hasMixedSignedAmounts) {
+      typeRaw = 'credit';
+    }
+    return { ...row, typeRaw };
+  });
 }
 
 export function parsePdfPages(pages: readonly PdfTextPage[]): {

@@ -20,8 +20,12 @@ export interface NewCategorySpec {
   color: string;
 }
 
+export type ExtractedEntryType = 'expense' | 'income';
+
 export interface ExtractedExpense {
   tempId: string;
+  /** Debit (money out) imports as an expense; credit (money in) as income. */
+  type: ExtractedEntryType;
   occurredOn: string;
   monthKey: string;
   amountMinor: number;

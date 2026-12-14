@@ -30,6 +30,8 @@ export interface ImportStatementOptions {
 
 export interface ImportStatementResult {
   importedCount: number;
+  expenseCount: number;
+  incomeCount: number;
   createdCategoriesCount: number;
   /** Selected rows already present in this account. */
   duplicateCount: number;
@@ -64,6 +66,8 @@ export async function importStatementExpenses(
   if (selected.length === 0) {
     return {
       importedCount: 0,
+      expenseCount: 0,
+      incomeCount: 0,
       createdCategoriesCount: 0,
       duplicateCount: 0,
       importId: '',
@@ -86,6 +90,7 @@ export async function importStatementExpenses(
       item.occurredOn,
       item.amountMinor,
       item.note,
+      item.type,
     ),
   }));
 
@@ -181,7 +186,7 @@ export async function importStatementExpenses(
           return {
             id: randomUUID(),
             accountId: options.accountId,
-            type: 'expense' as const,
+            type: item.type === 'income' ? ('income' as const) : ('expense' as const),
             amountMinor: item.amountMinor,
             currency: account.currency,
             categoryId: resolvedCategoryId,
@@ -199,6 +204,8 @@ export async function importStatementExpenses(
 
     return {
       importedCount: toInsert.length,
+      expenseCount: toInsert.filter(({ item }) => item.type === 'expense').length,
+      incomeCount: toInsert.filter(({ item }) => item.type === 'income').length,
       createdCategoriesCount: categoriesToCreate.length,
       duplicateCount,
       importId,

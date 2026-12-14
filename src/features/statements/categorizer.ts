@@ -8,6 +8,14 @@ interface CategoryRule {
 
 const CATEGORY_RULES: readonly CategoryRule[] = [
   {
+    defaultId: 'cat_salary',
+    keywords: ['salary', 'wages', 'payroll', 'stipend', 'remuneration'],
+  },
+  {
+    defaultId: 'cat_interest',
+    keywords: ['interest', 'cashback', 'dividend'],
+  },
+  {
     defaultId: 'cat_food',
     keywords: [
       'food',

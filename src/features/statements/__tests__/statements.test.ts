@@ -31,6 +31,8 @@ const TEST_CATEGORIES: Category[] = [
   { id: 'cat_fun', name: 'Fun', emoji: '🎉', color: '#F59E0B' },
   { id: 'cat_home', name: 'Home', emoji: '🏠', color: '#14B8A6' },
   { id: 'cat_education', name: 'Education', emoji: '📚', color: '#6366F1' },
+  { id: 'cat_salary', name: 'Salary', emoji: '💰', color: '#059669' },
+  { id: 'cat_interest', name: 'Interest', emoji: '🏦', color: '#0EA5E9' },
   { id: 'cat_other', name: 'Other', emoji: '🏷️', color: '#64748B' },
 ].map((cat, index) => ({
   ...cat,
@@ -116,7 +118,7 @@ describe('parseStatementFile', () => {
 
     expect(result.format).toBe('csv');
     expect(result.months).toEqual(['2026-12', '2026-11']);
-    expect(result.expenses).toHaveLength(3);
+    expect(result.expenses).toHaveLength(4);
 
     // Keyword matched to Food & Drink
     expect(result.expenses[0]).toMatchObject({
@@ -125,28 +127,41 @@ describe('parseStatementFile', () => {
       amountMinor: 24550,
       categoryId: 'cat_food',
       fellBackToOther: false,
+      type: 'expense',
+    });
+
+    // A Credit-column row imports as income, never as an expense.
+    expect(result.expenses[1]).toMatchObject({
+      occurredOn: '2026-12-02',
+      monthKey: '2026-12',
+      amountMinor: 5000000,
+      categoryId: 'cat_salary',
+      fellBackToOther: false,
+      type: 'income',
     });
 
     // Explicit new category "Subscriptions" queued for creation
-    expect(result.expenses[1]).toMatchObject({
+    expect(result.expenses[2]).toMatchObject({
       occurredOn: '2026-11-15',
       monthKey: '2026-11',
       amountMinor: 64900,
       categoryId: null,
       categoryName: 'Subscriptions',
       fellBackToOther: false,
+      type: 'expense',
     });
     expect(result.newCategories).toHaveLength(1);
     expect(result.newCategories[0].name).toBe('Subscriptions');
 
     // Unrecognized merchant + no category → falls back to Other
-    expect(result.expenses[2]).toMatchObject({
+    expect(result.expenses[3]).toMatchObject({
       occurredOn: '2026-11-16',
       monthKey: '2026-11',
       amountMinor: 12000,
       categoryId: 'cat_other',
       categoryName: 'Other',
       fellBackToOther: true,
+      type: 'expense',
     });
   });
 
@@ -171,16 +186,25 @@ describe('parseStatementFile', () => {
 
     expect(result.format).toBe('excel');
     expect(result.months).toEqual(['2026-10']);
-    expect(result.expenses).toHaveLength(2);
+    expect(result.expenses).toHaveLength(3);
     expect(result.expenses[0]).toMatchObject({
       amountMinor: 32025,
       categoryId: 'cat_transport',
       fellBackToOther: false,
+      type: 'expense',
     });
+    // Positive amount in a signed column is a credit → income.
     expect(result.expenses[1]).toMatchObject({
+      amountMinor: 5000,
+      categoryId: 'cat_interest',
+      fellBackToOther: false,
+      type: 'income',
+    });
+    expect(result.expenses[2]).toMatchObject({
       amountMinor: 19900,
       categoryId: 'cat_other',
       fellBackToOther: true,
+      type: 'expense',
     });
   });
 
@@ -224,22 +248,27 @@ describe('parseStatementFile', () => {
 
     expect(result.format).toBe('pdf');
     expect(result.months).toEqual(['2026-12']);
-    expect(result.expenses).toHaveLength(2);
+    expect(result.expenses).toHaveLength(3);
     expect(result.expenses[0]).toMatchObject({
       occurredOn: '2026-12-01',
       amountMinor: 35000,
       categoryId: 'cat_food',
       note: 'UPI/STARBUCKS COFFEE/123456',
+      type: 'expense',
     });
+    // The salary deposit (Deposit Amount column) is income, not an expense.
     expect(result.expenses[1]).toMatchObject({
+      occurredOn: '2026-12-02',
+      amountMinor: 5000000,
+      categoryId: 'cat_salary',
+      type: 'income',
+    });
+    expect(result.expenses[2]).toMatchObject({
       occurredOn: '2026-12-03',
       amountMinor: 18000,
       note: 'UPI/UBER RIDE/998877',
+      type: 'expense',
     });
-    // The salary deposit must not be imported as an expense.
-    expect(result.expenses.map((expense) => expense.occurredOn)).not.toContain(
-      '2026-12-02',
-    );
   });
 
   it('uses running balances to classify single-amount PDF columns', async () => {
@@ -297,13 +326,87 @@ describe('parseStatementFile', () => {
       { extractPdfPages: async () => pages },
     );
 
-    expect(result.expenses).toHaveLength(2);
+    expect(result.expenses).toHaveLength(3);
     expect(result.expenses.map((expense) => expense.amountMinor)).toEqual([
-      20000, 35000,
+      20000, 50000, 35000,
     ]);
-    expect(result.expenses.map((expense) => expense.occurredOn)).not.toContain(
-      '2026-12-02',
+    // Balance movement identifies the salary row as a credit → income.
+    expect(result.expenses.map((expense) => expense.type)).toEqual([
+      'expense',
+      'income',
+      'expense',
+    ]);
+  });
+
+  it('treats attached CR/DR suffixes in a single Amount column as direction', async () => {
+    const csv = [
+      'Date,Description,Amount',
+      '2026-12-01,NEFT SALARY ACME,50000.00CR',
+      '2026-12-02,UPI COFFEE,450.00DR',
+      '2026-12-03,UPI BUS FARE,120.00',
+    ].join('\n');
+
+    const result = await parseStatementFile(
+      { name: 'suffix.csv', textContent: csv },
+      TEST_CATEGORIES,
+      'INR',
     );
+
+    expect(result.expenses.map((e) => e.type)).toEqual([
+      'income',
+      'expense',
+      'expense',
+    ]);
+    expect(result.expenses.map((e) => e.amountMinor)).toEqual([
+      5000000, 45000, 12000,
+    ]);
+  });
+
+  it('classifies attached CR/DR markers in single-amount PDF columns', async () => {
+    const header = [
+      item('Date', 74, 750, 20),
+      item('Description', 188, 750, 45),
+      item('Amount', 363, 750, 30),
+      item('Balance', 486, 750, 35),
+    ];
+    const row = (
+      date: string,
+      description: string,
+      amount: string,
+      balance: string,
+      y: number,
+    ) => [
+      item(date, 74, y, 40),
+      item(description, 188, y, 90),
+      item(amount, 394, y, 30),
+      item(balance, 517, y, 36),
+    ];
+    const pages: PdfTextPage[] = [
+      {
+        items: [
+          ...header,
+          ...row('01/12/2026', 'UPI/COFFEE', '350.00DR', '9,650.00', 726),
+          ...row('02/12/2026', 'NEFT SALARY ACME', '500.00CR', '10,150.00', 710),
+          ...row('03/12/2026', 'UPI/BUS FARE', '200.00DR', '9,950.00', 694),
+        ],
+      },
+    ];
+
+    const result = await parseStatementFile(
+      { name: 'suffix.pdf', bytes: pdfBytes() },
+      TEST_CATEGORIES,
+      'INR',
+      { extractPdfPages: async () => pages },
+    );
+
+    expect(result.expenses.map((e) => e.type)).toEqual([
+      'expense',
+      'income',
+      'expense',
+    ]);
+    expect(result.expenses.map((e) => e.amountMinor)).toEqual([
+      35000, 50000, 20000,
+    ]);
   });
 
   it('falls back to positioned text lines when no table header is found', async () => {
@@ -377,8 +480,15 @@ describe('parseStatementFile', () => {
       { extractPdfPages: async () => pages },
     );
 
-    expect(result.expenses).toHaveLength(2);
-    expect(result.expenses.map((e) => e.amountMinor)).toEqual([45000, 18000]);
+    expect(result.expenses).toHaveLength(3);
+    expect(result.expenses.map((e) => e.amountMinor)).toEqual([
+      45000, 5000000, 18000,
+    ]);
+    expect(result.expenses.map((e) => e.type)).toEqual([
+      'expense',
+      'income',
+      'expense',
+    ]);
     expect(result.pdfDiagnostics?.headerFound).toBe(true);
     expect(result.pdfDiagnostics?.headerLabels).toContain('Tran Date');
     expect(result.pdfDiagnostics?.headerLabels).toContain('Particulars');
@@ -418,10 +528,17 @@ describe('parseStatementFile', () => {
       { extractPdfPages: async () => pages },
     );
 
-    expect(result.expenses).toHaveLength(1);
+    expect(result.expenses).toHaveLength(2);
     expect(result.expenses[0]).toMatchObject({
       occurredOn: '2026-12-01',
       amountMinor: 89900,
+      type: 'expense',
+    });
+    // The Deposit Amt. column row is a credit → income.
+    expect(result.expenses[1]).toMatchObject({
+      occurredOn: '2026-12-02',
+      amountMinor: 7500000,
+      type: 'income',
     });
   });
 
@@ -455,7 +572,14 @@ describe('parseStatementFile', () => {
       { extractPdfPages: async () => pages },
     );
 
-    expect(result.expenses.map((e) => e.amountMinor)).toEqual([35000, 20000]);
+    expect(result.expenses.map((e) => e.amountMinor)).toEqual([
+      35000, 5000000, 20000,
+    ]);
+    expect(result.expenses.map((e) => e.type)).toEqual([
+      'expense',
+      'income',
+      'expense',
+    ]);
     expect(result.pdfDiagnostics?.headerFound).toBe(false);
     expect(result.pdfDiagnostics?.inferredColumns).toBe(true);
     expect(result.pdfDiagnostics?.confidence).toBeGreaterThanOrEqual(0.5);
@@ -623,8 +747,15 @@ describe('parseStatementFile', () => {
       TEST_CATEGORIES,
       'INR',
     );
-    expect(statement.expenses).toHaveLength(1);
-    expect(statement.expenses[0].amountMinor).toBe(45000);
+    expect(statement.expenses).toHaveLength(2);
+    expect(statement.expenses[0]).toMatchObject({
+      amountMinor: 45000,
+      type: 'expense',
+    });
+    expect(statement.expenses[1]).toMatchObject({
+      amountMinor: 5000000,
+      type: 'income',
+    });
   });
 
   it('matches a saved template by header fingerprint and applies it on import', async () => {

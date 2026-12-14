@@ -105,9 +105,24 @@ export default function ImportStatementScreen() {
     }
   };
 
-  const totals = useMemo(() => {
+  const expenseTotals = useMemo(() => {
     const byCurrency = new Map<string, number>();
     for (const item of selectedExpenses) {
+      if (item.type !== 'expense') continue;
+      byCurrency.set(
+        item.currency,
+        (byCurrency.get(item.currency) ?? 0) + item.amountMinor,
+      );
+    }
+    return Array.from(byCurrency.entries()).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
+  }, [selectedExpenses]);
+
+  const incomeTotals = useMemo(() => {
+    const byCurrency = new Map<string, number>();
+    for (const item of selectedExpenses) {
+      if (item.type !== 'income') continue;
       byCurrency.set(
         item.currency,
         (byCurrency.get(item.currency) ?? 0) + item.amountMinor,
@@ -183,7 +198,7 @@ export default function ImportStatementScreen() {
       setError(
         saveWarning ??
           (statement.expenses.length === 0
-            ? 'No expense rows could be extracted with this mapping. Check that Date and an amount column are assigned.'
+            ? 'No transaction rows could be extracted with this mapping. Check that Date and an amount column are assigned.'
             : null),
       );
     } catch {
@@ -275,7 +290,7 @@ export default function ImportStatementScreen() {
 
       if (statement.expenses.length === 0) {
         setError(
-          'No expense rows could be extracted. Check that the statement has Date and Amount/Debit columns.',
+          'No transaction rows could be extracted. Check that the statement has Date and Amount/Debit columns.',
         );
       }
     } catch (reason: unknown) {
@@ -293,6 +308,17 @@ export default function ImportStatementScreen() {
     setExpenses((prev) =>
       prev.map((row) =>
         row.tempId === tempId ? { ...row, selected: !row.selected } : row,
+      ),
+    );
+  };
+
+  /** Lets the user correct a row the parser classified the wrong way round. */
+  const toggleRowType = (tempId: string) => {
+    setExpenses((prev) =>
+      prev.map((row) =>
+        row.tempId === tempId
+          ? { ...row, type: row.type === 'income' ? 'expense' : 'income' }
+          : row,
       ),
     );
   };
@@ -366,11 +392,19 @@ export default function ImportStatementScreen() {
               result.duplicateCount === 1 ? 'duplicate was' : 'duplicates were'
             } skipped.`
           : '';
+      const countPart =
+        result.importedCount === 0
+          ? ''
+          : result.incomeCount > 0 && result.expenseCount > 0
+            ? ` (${result.expenseCount} ${result.expenseCount === 1 ? 'expense' : 'expenses'}, ${result.incomeCount} income)`
+            : result.incomeCount > 0
+              ? ` (${result.incomeCount} ${result.incomeCount === 1 ? 'income entry' : 'income entries'})`
+              : '';
       Alert.alert(
         result.importedCount > 0 ? 'Statement imported' : 'No new entries',
         `Added ${result.importedCount} ${
-          result.importedCount === 1 ? 'expense' : 'expenses'
-        } to ${activeAccount.name}${catPart}.${duplicatePart}`,
+          result.importedCount === 1 ? 'entry' : 'entries'
+        }${countPart} to ${activeAccount.name}${catPart}.${duplicatePart}`,
         [
           { text: 'Done', onPress: () => router.back() },
           {
@@ -554,12 +588,25 @@ export default function ImportStatementScreen() {
                 </View>
 
                 <View style={styles.totalsRow}>
-                  {totals.map(([code, amount]) => (
-                    <Text key={code} style={styles.totalAmount}>
-                      {formatMoneyMinor(amount, code)}
+                  {expenseTotals.map(([code, amount]) => (
+                    <Text key={`expense-${code}`} style={styles.totalAmount}>
+                      {`Expenses ${formatMoneyMinor(amount, code)}`}
+                    </Text>
+                  ))}
+                  {incomeTotals.map(([code, amount]) => (
+                    <Text
+                      key={`income-${code}`}
+                      style={[styles.totalAmount, styles.totalIncome]}>
+                      {`Income +${formatMoneyMinor(amount, code)}`}
                     </Text>
                   ))}
                 </View>
+                {incomeTotals.length > 0 ? (
+                  <Text style={styles.fallbackHint}>
+                    Credits import as income, not expenses. Tap any Cr/Dr
+                    badge if a direction looks wrong.
+                  </Text>
+                ) : null}
 
                 {parsed.months.length > 0 ? (
                   <View style={styles.metaRow}>
@@ -586,7 +633,7 @@ export default function ImportStatementScreen() {
                 {fallbackCount > 0 ? (
                   <Text style={styles.fallbackHint}>
                     {fallbackCount}{' '}
-                    {fallbackCount === 1 ? 'expense' : 'expenses'} fell back to
+                    {fallbackCount === 1 ? 'entry' : 'entries'} fell back to
                     Other — tap any category pill to adjust.
                   </Text>
                 ) : null}
@@ -624,9 +671,35 @@ export default function ImportStatementScreen() {
             <View style={styles.rowBody}>
               <View style={styles.rowTopLine}>
                 <Text style={styles.rowNote} numberOfLines={1}>
-                  {item.note || 'Expense'}
+                  {item.note || (item.type === 'income' ? 'Income' : 'Expense')}
                 </Text>
-                <Text style={styles.rowAmount}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.type === 'income' ? 'Income (credit)' : 'Expense (debit)'}. Tap to switch.`}
+                  onPress={() => toggleRowType(item.tempId)}
+                  hitSlop={6}
+                  style={[
+                    styles.typeBadge,
+                    item.type === 'income'
+                      ? styles.typeBadgeIncome
+                      : styles.typeBadgeExpense,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.typeBadgeText,
+                      item.type === 'income'
+                        ? styles.typeBadgeTextIncome
+                        : styles.typeBadgeTextExpense,
+                    ]}>
+                    {item.type === 'income' ? 'Cr' : 'Dr'}
+                  </Text>
+                </Pressable>
+                <Text
+                  style={[
+                    styles.rowAmount,
+                    item.type === 'income' && styles.rowAmountIncome,
+                  ]}>
+                  {item.type === 'income' ? '+' : ''}
                   {formatMoneyMinor(item.amountMinor, item.currency)}
                 </Text>
               </View>
@@ -676,7 +749,7 @@ export default function ImportStatementScreen() {
               {importing
                 ? 'Importing…'
                 : `Import ${selectedExpenses.length} ${
-                    selectedExpenses.length === 1 ? 'expense' : 'expenses'
+                    selectedExpenses.length === 1 ? 'entry' : 'entries'
                   }`}
             </Text>
           </Pressable>
@@ -854,6 +927,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: colors.text,
   },
+  totalIncome: {
+    color: colors.success,
+  },
   metaRow: {
     flexDirection: 'row',
     gap: spacing.xs,
@@ -912,6 +988,33 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.text,
     fontVariant: ['tabular-nums'],
+  },
+  rowAmountIncome: {
+    color: colors.success,
+  },
+  typeBadge: {
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderWidth: 1,
+  },
+  typeBadgeExpense: {
+    backgroundColor: '#FEE2E2',
+    borderColor: colors.danger,
+  },
+  typeBadgeIncome: {
+    backgroundColor: '#D1FAE5',
+    borderColor: colors.success,
+  },
+  typeBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  typeBadgeTextExpense: {
+    color: colors.danger,
+  },
+  typeBadgeTextIncome: {
+    color: colors.success,
   },
   rowBottomLine: {
     flexDirection: 'row',

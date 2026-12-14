@@ -781,6 +781,8 @@ function mergeAnchors(
 export function parseMoneyMinor(text: string): number | null {
   const cleaned = normalizeText(text)
     .replace(/\b(INR|USD|EUR|GBP|RS\.?|DR|CR)\b/gi, '')
+    // Attached trailing marker, e.g. "50000.00CR".
+    .replace(/(\d)(?:DR|CR)\s*\)?\s*$/i, '$1')
     .replace(/[₹$€£,\s()]/g, '')
     .replace(/^[+-]/, '');
 
@@ -844,20 +846,30 @@ function classifyColumns(
   return null;
 }
 
+function amountTextMarker(text: string): 'credit' | 'debit' | null {
+  const match = /(?:^|[^A-Za-z])(CR|DR)(?:[^A-Za-z]|$)/i.exec(text);
+  if (!match) return null;
+  return match[1].toUpperCase() === 'CR' ? 'credit' : 'debit';
+}
+
 function classifyCandidate(
   candidate: RowCandidate,
   previousBalance: number | null,
   inferFromBalance: boolean,
 ): 'debit' | 'credit' {
   const amountText = normalizeText(candidate.transaction.cell.text);
-  if (/\bCR\b/i.test(amountText)) {
+  const marker = amountTextMarker(amountText);
+  if (marker === 'credit') {
     return 'credit';
   }
-  if (/\bDR\b/i.test(amountText)) {
+  if (marker === 'debit') {
     return 'debit';
   }
   if (/^\(.*\)$/.test(amountText) || amountText.startsWith('-')) {
     return 'debit';
+  }
+  if (amountText.startsWith('+')) {
+    return 'credit';
   }
 
   const typeCell = findTypeCell(candidate.line, candidate.anchors);
