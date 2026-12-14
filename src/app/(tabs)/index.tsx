@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { router } from 'expo-router';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -29,6 +29,7 @@ import {
   currentMonthKey,
   formatDayLabel,
   formatMonthLabel,
+  shiftMonthKey,
 } from '@/lib/dates';
 import { formatMoneyMinor } from '@/lib/money';
 import { colors, radius, spacing, typography } from '@/ui/theme';
@@ -42,7 +43,9 @@ interface MonthCurrencyTotal {
 
 export default function HomeScreen() {
   const preferredCurrency = useCurrency();
-  const monthKey = currentMonthKey();
+  const thisMonth = currentMonthKey();
+  const [monthKey, setMonthKey] = useState(thisMonth);
+  const isCurrentMonth = monthKey === thisMonth;
 
   const { data: accountData, error: accountError } = useLiveQuery(
     accountBalancesQuery({ includeArchived: true }),
@@ -133,6 +136,45 @@ export default function HomeScreen() {
           </Pressable>
         </View>
 
+        <View style={styles.monthBar}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Previous month"
+            onPress={() => setMonthKey((prev) => shiftMonthKey(prev, -1))}
+            style={({ pressed }) => [
+              styles.monthArrow,
+              pressed && styles.monthArrowPressed,
+            ]}>
+            <Ionicons name="chevron-back" size={20} color={colors.text} />
+          </Pressable>
+
+          <Text style={styles.monthTitle}>{formatMonthLabel(monthKey)}</Text>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Next month"
+            onPress={() => setMonthKey((prev) => shiftMonthKey(prev, 1))}
+            style={({ pressed }) => [
+              styles.monthArrow,
+              pressed && styles.monthArrowPressed,
+            ]}>
+            <Ionicons name="chevron-forward" size={20} color={colors.text} />
+          </Pressable>
+
+          {!isCurrentMonth ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Jump to current month"
+              onPress={() => setMonthKey(thisMonth)}
+              style={({ pressed }) => [
+                styles.todayPill,
+                pressed && styles.todayPillPressed,
+              ]}>
+              <Text style={styles.todayPillText}>This month</Text>
+            </Pressable>
+          ) : null}
+        </View>
+
         {accountError ? (
           <Text style={styles.errorText}>{accountError.message}</Text>
         ) : null}
@@ -205,12 +247,16 @@ export default function HomeScreen() {
 
             <View style={styles.card}>
               <View style={styles.cardHeader}>
-                <Text style={styles.cardTitle}>This month</Text>
+                <Text style={styles.cardTitle}>
+                  {isCurrentMonth ? 'This month' : formatMonthLabel(monthKey)}
+                </Text>
                 <Text style={styles.cardMeta}>{formatMonthLabel(monthKey)}</Text>
               </View>
               {cashflow.length === 0 ? (
                 <Text style={styles.mutedBody}>
-                  No income or expenses logged this month yet.
+                  {isCurrentMonth
+                    ? 'No income or expenses logged this month yet.'
+                    : `No income or expenses logged in ${formatMonthLabel(monthKey)}.`}
                 </Text>
               ) : (
                 cashflow.map((entry) => (
@@ -271,7 +317,9 @@ export default function HomeScreen() {
                 <View style={styles.budgetAlertBody}>
                   <Text style={styles.budgetAlertTitle}>
                     {budgetAlert.status === 'over'
-                      ? 'Over budget this month'
+                      ? isCurrentMonth
+                        ? 'Over budget this month'
+                        : `Over budget in ${formatMonthLabel(monthKey)}`
                       : `Budget ${budgetAlert.percent}% used`}
                   </Text>
                   <Text style={styles.budgetAlertDetail}>
@@ -511,6 +559,46 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontSize: typography.body,
     color: colors.textMuted,
+  },
+  monthBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginTop: spacing.md,
+  },
+  monthArrow: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  monthArrowPressed: {
+    backgroundColor: colors.surfaceMuted,
+  },
+  monthTitle: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  todayPill: {
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySoft,
+  },
+  todayPillPressed: {
+    opacity: 0.7,
+  },
+  todayPillText: {
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.primary,
   },
   iconButton: {
     width: 42,

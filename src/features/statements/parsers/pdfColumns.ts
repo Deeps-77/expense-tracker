@@ -192,6 +192,25 @@ export function buildColumnClusters(
       bestAcc.centerSum += center;
       return;
     }
+    // Keep left-aligned wrapped text lines (e.g. multi-line Particulars)
+    // in the same column cluster even when short/long lines differ in center.
+    if (toAmountCell(cell) == null && !findDateMatch(cell.text)) {
+      const leftAlignedAcc = accs.find(
+        (acc) =>
+          Math.abs(acc.minX - cell.x) <= 10 &&
+          acc.cells.some(
+            (existing) =>
+              toAmountCell(existing) == null && !findDateMatch(existing.text),
+          ),
+      );
+      if (leftAlignedAcc) {
+        leftAlignedAcc.cells.push(cell);
+        leftAlignedAcc.minX = Math.min(leftAlignedAcc.minX, cell.x);
+        leftAlignedAcc.maxX = Math.max(leftAlignedAcc.maxX, cell.x + cell.width);
+        leftAlignedAcc.centerSum += center;
+        return;
+      }
+    }
     accs.push({
       minX: cell.x,
       maxX: cell.x + cell.width,
@@ -202,7 +221,7 @@ export function buildColumnClusters(
 
   for (const page of pages.slice(0, 3)) {
     for (const line of buildPdfLines(page.items)) {
-      if (line.cells.length < 2) {
+      if (line.cells.length < 2 || isNoiseLine(line.text)) {
         continue;
       }
       for (const cell of line.cells) {
@@ -348,7 +367,8 @@ function isNoiseLine(text: string): boolean {
   return (
     /^page\s+\d+/i.test(text) ||
     /\b(computer generated|generated on)\b/i.test(text) ||
-    /^(opening|closing) balance\b/i.test(text)
+    /\b(opening|closing)\s+balance\b/i.test(text) ||
+    /\b(brought|carried)\s+forward\b/i.test(text)
   );
 }
 
@@ -368,8 +388,8 @@ export function buildRowsFromMapping(
     for (const cluster of clusters) {
       const overlap =
         Math.min(cell.x + cell.width, cluster.right) - Math.max(cell.x, cluster.left);
-      const distance = overlap > 0 ? 0 : Math.abs(cluster.centerX - center);
-      const score = overlap > 0 ? distance * 0.1 : distance;
+      const centerDistance = Math.abs(cluster.centerX - center);
+      const score = overlap > 0 ? centerDistance * 0.1 : centerDistance;
       if (score < bestDistance) {
         bestDistance = score;
         best = cluster;
@@ -378,13 +398,22 @@ export function buildRowsFromMapping(
     return bestDistance <= 48 ? best : null;
   };
 
+  const hasMappedDateColumn = clusters.some((cluster) => {
+    const role = roleOf(cluster.id);
+    return role === 'date' || role === 'valueDate';
+  });
+  const hasMappedAmountColumn = clusters.some((cluster) => {
+    const role = roleOf(cluster.id);
+    return role === 'debit' || role === 'credit' || role === 'amount';
+  });
+
   const completed: Fragment[] = [];
 
   for (const page of pages) {
     let pending: Fragment | null = null;
     let pendingAmounts: Omit<Fragment, 'dateRaw' | 'dateKey' | 'descParts'> | null =
       null;
-    let preDesc: { parts: string[]; y: number } | null = null;
+    let preDesc: { parts: string[]; lastY: number; count: number } | null = null;
 
     const flushPending = () => {
       if (pending && (pending.debitText || pending.creditText || pending.amountText)) {
@@ -419,7 +448,7 @@ export function buildRowsFromMapping(
 
       let dateRaw: string | null = null;
       let dateKey: string | null = null;
-      for (const text of textsFor('date')) {
+      for (const text of [...textsFor('date'), ...textsFor('valueDate')]) {
         const match = findDateMatch(text);
         if (match) {
           dateRaw = match.raw;
@@ -427,7 +456,7 @@ export function buildRowsFromMapping(
           break;
         }
       }
-      if (!dateRaw) {
+      if (!dateRaw && !hasMappedDateColumn) {
         for (const cell of line.cells) {
           const match = findDateMatch(cell.text);
           if (match) {
@@ -448,18 +477,22 @@ export function buildRowsFromMapping(
 
       const descParts: string[] = [];
       for (const text of textsFor('description')) {
-        const trailing = amountFromText(text);
-        if (trailing && !debitText && !creditText && !amountText) {
-          amountText = trailing;
-          const remainder = stripTrailingAmount(text, trailing);
-          if (remainder) descParts.push(remainder);
-        } else if (parseMoneyMinor(text) == null) {
+        if (!hasMappedAmountColumn) {
+          const trailing = amountFromText(text);
+          if (trailing && !debitText && !creditText && !amountText) {
+            amountText = trailing;
+            const remainder = stripTrailingAmount(text, trailing);
+            if (remainder) descParts.push(remainder);
+            continue;
+          }
+        }
+        if (hasMappedAmountColumn || parseMoneyMinor(text) == null) {
           descParts.push(text);
         }
       }
-      if (!debitText && !creditText && !amountText) {
+      if (!hasMappedAmountColumn && !debitText && !creditText && !amountText) {
         // Last resort: some generators emit a whole row as one text item, or
-        // the amount ended up in an ignored column. Take a pure amount cell,
+        // the amount ended up in an unmapped layout. Take a pure amount cell,
         // or a trailing amount inside a text cell, from anywhere on the line.
         for (const cell of line.cells) {
           const found = amountFromText(cell.text);
@@ -503,7 +536,7 @@ export function buildRowsFromMapping(
       if (dateRaw && dateKey) {
         flushPending();
         const mergedPreDesc =
-          preDesc && preDesc.y - line.y <= 26 && preDesc.y > line.y
+          preDesc && preDesc.lastY - line.y <= 26 && preDesc.lastY > line.y
             ? preDesc.parts
             : [];
         preDesc = null;
@@ -553,12 +586,23 @@ export function buildRowsFromMapping(
       }
 
       if (descParts.length > 0) {
-        if (pending && pending.lastY - line.y <= 18 && pending.continuations < 3) {
+        if (pending && pending.lastY - line.y <= 16 && pending.continuations < 6) {
           pending.descParts.push(...descParts);
           pending.continuations += 1;
           pending.lastY = line.y;
         } else if (!pending) {
-          preDesc = { parts: descParts, y: line.y };
+          if (
+            preDesc &&
+            preDesc.lastY - line.y > 0 &&
+            preDesc.lastY - line.y <= 16 &&
+            preDesc.count < 6
+          ) {
+            preDesc.parts.push(...descParts);
+            preDesc.lastY = line.y;
+            preDesc.count += 1;
+          } else {
+            preDesc = { parts: [...descParts], lastY: line.y, count: 1 };
+          }
         }
       }
     }

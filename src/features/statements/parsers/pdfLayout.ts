@@ -637,7 +637,8 @@ function looksLikePageNoise(text: string): boolean {
     /\b(computer generated|generated on|statement summary|statement period)\b/i.test(
       text,
     ) ||
-    /^(opening|closing) balance\b/i.test(text) ||
+    /\b(opening|closing)\s+balance\b/i.test(text) ||
+    /\b(brought|carried)\s+forward\b/i.test(text) ||
     /^total\b/i.test(text)
   );
 }
@@ -656,8 +657,12 @@ function detectPageHeader(lines: readonly PdfLine[]): PdfHeader | null {
       next - index < HEADER_WINDOW_MAX_LINES;
       next += 1
     ) {
-      // A data row containing an actual date value is never a header line.
-      if (!lineHasDateValue(lines[next])) {
+      // A data row containing a date, an amount, or an opening/closing balance is never a header line.
+      if (
+        !lineHasDateValue(lines[next]) &&
+        !lines[next].cells.some((cell) => toAmountCell(cell) != null) &&
+        !/\b(opening|closing)\s+balance\b/i.test(lines[next].text)
+      ) {
         windowLines.push(lines[next]);
       }
     }
@@ -835,7 +840,10 @@ function classifyColumns(
     return null;
   }
   if (anchors.debit != null && anchors.credit != null) {
-    return amount.right < anchors.credit ? 'debit' : 'credit';
+    if (anchors.debit < anchors.credit) {
+      return amount.right < anchors.credit ? 'debit' : 'credit';
+    }
+    return amount.right < anchors.debit ? 'credit' : 'debit';
   }
   if (anchors.credit != null && anchors.debit == null) {
     return 'credit';
@@ -957,7 +965,7 @@ function buildRowCandidates(
     );
     const bottomY = pageHeader?.bottomY ?? globalHeader.bottomY;
 
-    let pendingDescription: { text: string; y: number } | null = null;
+    let pendingDescription: { text: string; y: number; count: number } | null = null;
     let lastCandidate: { candidate: RowCandidate; y: number; continuation: number } | null =
       null;
 
@@ -988,8 +996,8 @@ function buildRowCandidates(
         if (
           lastCandidate &&
           lastCandidate.y - line.y > 0 &&
-          lastCandidate.y - line.y <= 12 &&
-          lastCandidate.continuation < 3
+          lastCandidate.y - line.y <= 18 &&
+          lastCandidate.continuation < 6
         ) {
           lastCandidate.candidate.description = normalizeText(
             `${lastCandidate.candidate.description} ${text}`,
@@ -1000,7 +1008,20 @@ function buildRowCandidates(
         }
 
         if (line.y < bottomY - 20) {
-          pendingDescription = { text, y: line.y };
+          if (
+            pendingDescription &&
+            pendingDescription.y - line.y > 0 &&
+            pendingDescription.y - line.y <= 18 &&
+            pendingDescription.count < 6
+          ) {
+            pendingDescription = {
+              text: normalizeText(`${pendingDescription.text} ${text}`),
+              y: line.y,
+              count: pendingDescription.count + 1,
+            };
+          } else {
+            pendingDescription = { text, y: line.y, count: 1 };
+          }
         }
         continue;
       }

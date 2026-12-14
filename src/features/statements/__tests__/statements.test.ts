@@ -925,6 +925,102 @@ describe('parseStatementFile', () => {
     ).rejects.toThrow(/No selectable text/i);
   });
 
+  it('extracts multi-line Canara ePassbook PDF statements accurately (auto and mapped)', async () => {
+    const canaraPages: PdfTextPage[] = [
+      {
+        items: [
+          // Header
+          item('Date', 40, 760, 22),
+          item('Particulars', 130, 760, 48),
+          item('Deposits', 330, 760, 40),
+          item('Withdrawals', 410, 760, 52),
+          item('Balance', 500, 760, 38),
+          // Opening balance row
+          item('Opening Balance', 280, 742, 75),
+          item('30,910.28', 500, 742, 42),
+          // Txn 1: 2 lines above date, date+amount+balance, 3 lines below (including embedded date/time)
+          item('UPI/DR/670366628721/LOGAJITH', 130, 725, 130),
+          item('H /FDRL/**ITH-', 130, 715, 70),
+          item('03-12-2026', 40, 705, 48),
+          item('4@OKICICI/UPI//AXI850694776', 130, 705, 135),
+          item('2,000.00', 415, 705, 38),
+          item('28,910.28', 500, 705, 42),
+          item('ED5432CBDE251D5F96F80FF/0', 130, 695, 130),
+          item('3/12/2026 21:34:41', 130, 685, 82),
+          item('Chq: 670366628721', 130, 675, 80),
+          // Txn 2
+          item('UPI/DR/670333336300/BASHEE', 130, 655, 130),
+          item('03-12-2026', 40, 645, 48),
+          item('40.00', 425, 645, 24),
+          item('28,870.28', 500, 645, 42),
+          item('03/12/2026 22:12:09', 130, 635, 82),
+          item('Chq: 670333336300', 130, 625, 80),
+          // Txn 3 (Deposit)
+          item('05-12-2026', 40, 605, 48),
+          item('NEFT/CR/REFUND', 130, 605, 85),
+          item('1,500.00', 335, 605, 38),
+          item('30,370.28', 500, 605, 42),
+        ],
+      },
+    ];
+
+    const autoResult = await parseStatementFile(
+      { name: 'canara_epassbook.pdf', bytes: pdfBytes() },
+      TEST_CATEGORIES,
+      'INR',
+      { extractPdfPages: async () => canaraPages },
+    );
+    expect(autoResult.expenses).toHaveLength(3);
+    expect(autoResult.expenses[0]).toMatchObject({
+      occurredOn: '2026-12-03',
+      amountMinor: 200000,
+      type: 'expense',
+    });
+    expect(autoResult.expenses[0].note).toContain('LOGAJITH');
+    expect(autoResult.expenses[1]).toMatchObject({
+      occurredOn: '2026-12-03',
+      amountMinor: 4000,
+      type: 'expense',
+    });
+    expect(autoResult.expenses[2]).toMatchObject({
+      occurredOn: '2026-12-05',
+      amountMinor: 150000,
+      type: 'income',
+    });
+
+    const prep = await preparePdfImport(
+      pdfBytes(),
+      TEST_CATEGORIES,
+      'INR',
+      { extractPdfPages: async () => canaraPages },
+    );
+    const mapped = statementFromPdfMapping(
+      prep.pages,
+      prep.clusters,
+      prep.mapping,
+      TEST_CATEGORIES,
+      'INR',
+    );
+    expect(mapped.expenses).toHaveLength(3);
+    expect(mapped.expenses[0]).toMatchObject({
+      occurredOn: '2026-12-03',
+      amountMinor: 200000,
+      type: 'expense',
+    });
+    expect(mapped.expenses[0].note).toContain('LOGAJITH');
+    expect(mapped.expenses[0].note).toContain('Chq: 670366628721');
+    expect(mapped.expenses[1]).toMatchObject({
+      occurredOn: '2026-12-03',
+      amountMinor: 4000,
+      type: 'expense',
+    });
+    expect(mapped.expenses[2]).toMatchObject({
+      occurredOn: '2026-12-05',
+      amountMinor: 150000,
+      type: 'income',
+    });
+  });
+
   it('throws an actionable error when the PDF runtime cannot open a file', async () => {
     await expect(
       parseStatementFile(
