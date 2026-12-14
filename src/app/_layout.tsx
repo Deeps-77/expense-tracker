@@ -203,6 +203,16 @@ export default function RootLayout() {
             headerShadowVisible: false,
           }}
         />
+        <Stack.Screen
+          name="statement-history"
+          options={{
+            headerShown: true,
+            title: 'Import history',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
       </Stack>
     </>
   );

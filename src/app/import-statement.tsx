@@ -83,6 +83,28 @@ export default function ImportStatementScreen() {
     [expenses],
   );
 
+  /**
+   * A parsed file belongs to the account it was read for. Switching accounts
+   * after a file is selected clears the preview instead of silently importing
+   * one account's statement into another.
+   */
+  const switchAccount = (nextAccountId: string) => {
+    if (nextAccountId === activeAccount?.id) return;
+    const hadFile = fileName != null || parsed != null;
+    setAccountId(nextAccountId);
+    if (hadFile) {
+      setFileName(null);
+      setParsed(null);
+      setExpenses([]);
+      setPdfPreparation(null);
+      setColumnMapping({});
+      setShowMapping(false);
+      setError(
+        'Account changed. Choose the statement file again for this account.',
+      );
+    }
+  };
+
   const totals = useMemo(() => {
     const byCurrency = new Map<string, number>();
     for (const item of selectedExpenses) {
@@ -125,14 +147,27 @@ export default function ImportStatementScreen() {
     }
 
     setApplyingMapping(true);
+    let saveWarning: string | null = null;
     try {
       if (saveTemplate) {
-        await upsertPdfTemplate({
-          id: pdfPreparation.template?.id,
-          name: saveTemplate.name,
-          fingerprint: columnFingerprint(pdfPreparation.clusters),
-          mapping: columnMapping,
-        });
+        const applied = pdfPreparation.template;
+        // A global template is shared; saving edits from an account import
+        // creates that account's own copy instead of rewriting the global one.
+        const updateApplied =
+          applied?.accountId != null &&
+          applied.accountId === activeAccount?.id;
+        try {
+          await upsertPdfTemplate({
+            id: updateApplied ? applied.id : undefined,
+            accountId: activeAccount?.id ?? null,
+            name: saveTemplate.name,
+            fingerprint: columnFingerprint(pdfPreparation.clusters),
+            mapping: columnMapping,
+          });
+        } catch {
+          saveWarning =
+            'The rows were extracted, but the template could not be saved.';
+        }
       }
       const statement = statementFromPdfMapping(
         pdfPreparation.pages,
@@ -146,12 +181,13 @@ export default function ImportStatementScreen() {
       setExpenses(statement.expenses);
       setShowMapping(false);
       setError(
-        statement.expenses.length === 0
-          ? 'No expense rows could be extracted with this mapping. Check that Date and an amount column are assigned.'
-          : null,
+        saveWarning ??
+          (statement.expenses.length === 0
+            ? 'No expense rows could be extracted with this mapping. Check that Date and an amount column are assigned.'
+            : null),
       );
     } catch {
-      setError('Could not save the column template. Rows were not changed.');
+      setError('Could not apply this mapping. Rows were not changed.');
     } finally {
       setApplyingMapping(false);
     }
@@ -201,7 +237,9 @@ export default function ImportStatementScreen() {
       const content = await readPickedAsset(asset, format);
       let statement;
       if (format === 'pdf' && content.bytes) {
-        const templates = await loadPdfTemplates().catch(() => []);
+        const templates = await loadPdfTemplates(activeAccount?.id).catch(
+          () => [],
+        );
         const prep = await preparePdfImport(
           content.bytes,
           existingCategories,
@@ -310,6 +348,7 @@ export default function ImportStatementScreen() {
           accountId: activeAccount.id,
           fileName: fileName ?? 'statement',
           format: parsed.format,
+          templateId: pdfPreparation?.template?.id ?? null,
           rowCount: expenses.length,
           parserSkippedRows: parsed.skippedRows,
           diagnostics: parsed.pdfDiagnostics,
@@ -332,7 +371,13 @@ export default function ImportStatementScreen() {
         `Added ${result.importedCount} ${
           result.importedCount === 1 ? 'expense' : 'expenses'
         } to ${activeAccount.name}${catPart}.${duplicatePart}`,
-        [{ text: 'Done', onPress: () => router.back() }],
+        [
+          { text: 'Done', onPress: () => router.back() },
+          {
+            text: 'History',
+            onPress: () => router.replace('/statement-history'),
+          },
+        ],
       );
     } catch (reason: unknown) {
       setError(
@@ -397,7 +442,7 @@ export default function ImportStatementScreen() {
                         key={account.id}
                         accessibilityRole="button"
                         accessibilityState={{ selected }}
-                        onPress={() => setAccountId(account.id)}
+                        onPress={() => switchAccount(account.id)}
                         style={[
                           styles.accountChip,
                           {

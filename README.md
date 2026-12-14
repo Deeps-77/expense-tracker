@@ -2,7 +2,7 @@
 
 Android-first, local-first expense tracker built with Expo (SDK 58), React Native, TypeScript, Drizzle ORM, and SQLite.
 
-**Current status: Milestone 8** — multiple bank/cash/credit accounts, income and transfers alongside expenses, net worth by currency, a five-tab finance layout, PDF/Excel/CSV statement import with a visual column mapper, plus the earlier category management, currency choice, month navigation, search/filters, insights charts, monthly budget, CSV export, and daily reminder. Data stays on-device and the schema is sync-ready even though sync itself is not enabled yet.
+**Current status: Milestone 9** — multiple bank/cash/credit accounts, income and transfers alongside expenses, net worth by currency, a five-tab finance layout, PDF/Excel/CSV statement import with a visual column mapper, per-account saved templates, and import history with undo, plus the earlier category management, currency choice, month navigation, search/filters, insights charts, monthly budget, CSV export, and daily reminder. Data stays on-device and the schema is sync-ready even though sync itself is not enabled yet.
 
 ## Stack
 
@@ -39,7 +39,7 @@ Install **Expo Go** on an Android phone and scan the QR code. No Android Studio 
 - **Edit/Delete** — tap any entry to change its type, account, amount, category, date, or note. Long-press a row to delete it. Deleting a transfer removes both sides because it is one row.
 - **Categories** — **Settings → Categories** to add, rename, recolor, or delete categories. Deleting a category hides it from new entries; existing entries keep their label.
 - **Search & filters** — the Transactions tab filters by month, search text, type, one or more categories, one or more accounts, and sort order. The account filter includes incoming transfers.
-- **Statement import** — **Accounts → Import** or **Settings → Import statement**. Pick the destination account first, then a digital PDF, Excel (`.xlsx`/`.xls`), or CSV file. When a PDF layout is not recognised, the column mapper lets you assign Date, Description, Debit, Credit, and Balance by tapping the column headers, previews the rows, and can save the mapping as a template. Re-importing the same statement skips rows that are already in that account. Scanned/image-only PDFs show a clear "no text" error instead.
+- **Statement import** — **Accounts → Import** or **Settings → Import statement**. Pick the destination account first, then a digital PDF, Excel (`.xlsx`/`.xls`), or CSV file. When a PDF layout is not recognised, the column mapper lets you assign Date, Description, Debit, Credit, and Balance by tapping the column headers, previews the rows, and can save the mapping as an account-specific template. Re-importing the same statement skips rows that are already in that account, and **Settings → Import history** shows every import with counts and an **Undo import** action. Scanned/image-only PDFs show a clear "no text" error instead.
 - **Currency** — **Settings → Currency** sets the default for new accounts. Each account keeps one currency, and transactions inherit their account's currency.
 - **Insights** — a month switcher, category donut with legend, daily spending bars, and a month-over-month card. Categories are ordered by spend and currencies are never mixed.
 - **Budgets** — the Budgets tab picks a month and shows spend against the monthly limit, with a progress bar that turns amber at 80% and red when over. A budget keeps its currency, and transfers/investments never count as spending.
@@ -116,6 +116,7 @@ src/
     category-form.tsx         # new/edit-category modal
     export.tsx                # CSV export modal
     import-statement.tsx      # file picker, column mapper, import preview
+    statement-history.tsx     # past imports with undo
     reminder.tsx              # daily reminder modal
   db/
     schema.ts                 # Drizzle table definitions
@@ -132,6 +133,8 @@ src/
     categories/repository.ts  # seed, create, update, soft delete
     categories/CategoryForm.tsx
     statements/               # parsers, PDF text extraction, column mapping
+    statements/templates.ts   # per-account saved column templates
+    statements/repository.ts  # import write, history, undo
     insights/aggregate.ts     # pure currency/category/daily/month comparison
     insights/CategoryDonut.tsx
     insights/DailyTrendChart.tsx
@@ -201,10 +204,11 @@ The `.sql` import pipeline requires both `babel.config.js` (`babel-plugin-inline
 - [x] **M6** CSV export, daily reminder, settings
 - [x] **M7** PDF statement import, text extraction, visual column mapper, saved templates
 - [x] **M8** Accounts, income, transfers, net worth, five-tab finance layout, statement import history groundwork
-- [ ] **M9** Per-account import templates, import history screen, reconciliation and duplicate review
-- [ ] **M10** Category budgets, savings goals, emergency fund, budget alerts
-- [ ] **M11** Account/category analytics, income-vs-expense trends, richer dashboard
-- [ ] **M12** App icon, EAS Build (APK/AAB), Play Console release
+- [x] **M9** Per-account import templates, import history with undo, duplicate skipping
+- [ ] **M10** Balance reconciliation and richer duplicate review
+- [ ] **M11** Category budgets, savings goals, emergency fund, budget alerts
+- [ ] **M12** Account/category analytics, income-vs-expense trends, richer dashboard
+- [ ] **M13** App icon, EAS Build (APK/AAB), Play Console release
 
 ## Known next steps
 

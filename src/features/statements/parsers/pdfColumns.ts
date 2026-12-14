@@ -36,6 +36,8 @@ export interface PdfColumnCluster {
 
 export interface PdfColumnTemplate {
   id: string;
+  /** Null means the template applies to any account. */
+  accountId?: string | null;
   name: string;
   fingerprint: string;
   mapping: PdfColumnMapping;
@@ -85,6 +87,7 @@ export function columnFingerprint(clusters: readonly PdfColumnCluster[]): string
 export function findMatchingTemplate(
   clusters: readonly PdfColumnCluster[],
   templates: readonly PdfColumnTemplate[],
+  accountId?: string | null,
 ): PdfColumnTemplate | null {
   const fingerprint = columnFingerprint(clusters);
   const labelSet = new Set(
@@ -92,9 +95,15 @@ export function findMatchingTemplate(
       .map((cluster) => normalizeForFingerprint(cluster.headerLabel))
       .filter(Boolean),
   );
+  const candidates = accountId
+    ? templates.filter(
+        (template) =>
+          template.accountId == null || template.accountId === accountId,
+      )
+    : templates;
   let best: PdfColumnTemplate | null = null;
   let bestScore = 0;
-  for (const template of templates) {
+  for (const template of candidates) {
     let score = 0;
     if (template.fingerprint === fingerprint) {
       score = 1;
@@ -112,7 +121,11 @@ export function findMatchingTemplate(
         score = Math.min(1, score + 0.2);
       }
     }
-    if (score > bestScore) {
+    const preferAccount =
+      accountId != null &&
+      template.accountId === accountId &&
+      best?.accountId !== accountId;
+    if (score > bestScore || (score === bestScore && preferAccount)) {
       bestScore = score;
       best = template;
     }

@@ -672,6 +672,73 @@ describe('parseStatementFile', () => {
     expect(prep.statement.expenses[0].amountMinor).toBe(35000);
   });
 
+  it('scopes saved templates to their account and falls back to globals', () => {
+    const clusters = [
+      {
+        id: 'col-0',
+        centerX: 40,
+        left: 20,
+        right: 60,
+        headerLabel: 'Date',
+        guessedRole: 'date' as const,
+        samples: [],
+      },
+      {
+        id: 'col-1',
+        centerX: 150,
+        left: 100,
+        right: 200,
+        headerLabel: 'Description',
+        guessedRole: 'description' as const,
+        samples: [],
+      },
+    ];
+    const fingerprint = columnFingerprint(clusters);
+    const mapping: PdfColumnMapping = {
+      'col-0': 'date',
+      'col-1': 'description',
+    };
+    const globalTemplate = {
+      id: 'tmpl_global',
+      accountId: null,
+      name: 'Any account',
+      fingerprint,
+      mapping,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const otherAccount = {
+      ...globalTemplate,
+      id: 'tmpl_other',
+      accountId: 'acc_other',
+      name: 'Other bank',
+    };
+    const financeAccount = {
+      ...globalTemplate,
+      id: 'tmpl_finance',
+      accountId: 'acc_finance',
+      name: 'Finance bank',
+    };
+
+    expect(
+      findMatchingTemplate(
+        clusters,
+        [otherAccount, globalTemplate],
+        'acc_finance',
+      )?.id,
+    ).toBe('tmpl_global');
+    expect(
+      findMatchingTemplate(
+        clusters,
+        [otherAccount, globalTemplate, financeAccount],
+        'acc_finance',
+      )?.id,
+    ).toBe('tmpl_finance');
+    expect(
+      findMatchingTemplate(clusters, [otherAccount], 'acc_finance'),
+    ).toBeNull();
+  });
+
   it('keeps mapping roles exclusive and validates required fields', () => {
     const clusters = buildColumnClusters([
       {
