@@ -8,10 +8,13 @@ import {
   statementFromPdfMapping,
 } from '@/features/statements/parseStatement';
 import {
+  assignExclusiveRole,
   buildColumnClusters,
   buildRowsFromMapping,
   columnFingerprint,
   findMatchingTemplate,
+  mappingHasAmount,
+  mappingHasDate,
   type PdfColumnMapping,
 } from '@/features/statements/parsers/pdfColumns';
 import type {
@@ -667,6 +670,50 @@ describe('parseStatementFile', () => {
     expect(prep.template?.name).toBe('My Bank Savings');
     expect(prep.statement.expenses).toHaveLength(1);
     expect(prep.statement.expenses[0].amountMinor).toBe(35000);
+  });
+
+  it('keeps mapping roles exclusive and validates required fields', () => {
+    const clusters = buildColumnClusters([
+      {
+        items: [
+          item('Date', 40, 750, 30),
+          item('Description', 150, 750, 65),
+          item('Debit', 380, 750, 30),
+          item('Balance', 540, 750, 40),
+          item('01/12/2026', 40, 726, 60),
+          item('UPI/COFFEE', 150, 726, 80),
+          item('350.00', 400, 726, 40),
+          item('9,650.00', 560, 726, 55),
+        ],
+      },
+    ]);
+    const initial: PdfColumnMapping = {};
+    for (const cluster of clusters) {
+      initial[cluster.id] = cluster.guessedRole;
+    }
+    expect(mappingHasDate(initial)).toBe(true);
+    expect(mappingHasAmount(initial)).toBe(true);
+
+    const first = clusters[0];
+    const second = clusters[1];
+    // Reassigning Date to another column clears it from the original.
+    const moved = assignExclusiveRole(clusters, initial, second.id, 'date');
+    expect(moved[second.id]).toBe('date');
+    expect(moved[first.id]).toBe('ignore');
+
+    // Ignore is not exclusive.
+    const ignored = assignExclusiveRole(clusters, initial, first.id, 'ignore');
+    expect(ignored[first.id]).toBe('ignore');
+    expect(ignored[second.id]).toBe(initial[second.id]);
+
+    // Removing the amount role invalidates the mapping.
+    const noAmount: PdfColumnMapping = { ...initial };
+    for (const key of Object.keys(noAmount)) {
+      if (noAmount[key] === 'debit' || noAmount[key] === 'credit') {
+        noAmount[key] = 'ignore';
+      }
+    }
+    expect(mappingHasAmount(noAmount)).toBe(false);
   });
 
   it('throws a clear error for scanned PDFs with no text', async () => {

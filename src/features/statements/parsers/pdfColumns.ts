@@ -120,6 +120,43 @@ export function findMatchingTemplate(
   return bestScore >= 0.65 ? best : null;
 }
 
+export function mappingHasDate(mapping: PdfColumnMapping): boolean {
+  const roles = Object.values(mapping);
+  return roles.includes('date') || roles.includes('valueDate');
+}
+
+export function mappingHasAmount(mapping: PdfColumnMapping): boolean {
+  const roles = Object.values(mapping);
+  return (
+    roles.includes('debit') ||
+    roles.includes('credit') ||
+    roles.includes('amount')
+  );
+}
+
+/**
+ * Assigns a role to one column. Roles other than "ignore" are exclusive:
+ * moving Date onto a second column clears it from the previous one.
+ */
+export function assignExclusiveRole(
+  clusters: readonly PdfColumnCluster[],
+  mapping: PdfColumnMapping,
+  clusterId: string,
+  role: PdfColumnRole,
+): PdfColumnMapping {
+  const next: PdfColumnMapping = {};
+  for (const cluster of clusters) {
+    const current = mapping[cluster.id] ?? cluster.guessedRole ?? 'ignore';
+    next[cluster.id] =
+      cluster.id === clusterId
+        ? role
+        : current === role && role !== 'ignore'
+          ? 'ignore'
+          : current;
+  }
+  return next;
+}
+
 export function buildColumnClusters(
   pages: readonly PdfTextPage[],
 ): PdfColumnCluster[] {
