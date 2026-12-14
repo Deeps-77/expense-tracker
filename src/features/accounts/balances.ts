@@ -61,3 +61,90 @@ export function netWorthForCurrency(
 ): number {
   return totals.find((total) => total.currency === currency)?.netMinor ?? 0;
 }
+
+export interface TrendAccountLike {
+  id: string;
+  currency: string;
+  openingBalanceMinor: number;
+}
+
+export interface TrendTransactionLike {
+  accountId: string;
+  transferAccountId: string | null;
+  type: string;
+  amountMinor: number;
+  occurredOn: string;
+}
+
+export interface NetWorthPoint {
+  monthKey: string;
+  currency: string;
+  netMinor: number;
+}
+
+/**
+ * Net worth at the end of each requested month, per currency.
+ *
+ * Starts from opening balances and folds in transactions month by month, so a
+ * point for month M includes every transaction dated on or before the end of
+ * M. A transfer is a single row: it subtracts from the source account and
+ * adds to the destination. Month keys must be ascending `YYYY-MM` strings.
+ */
+export function netWorthTrend(
+  accounts: readonly TrendAccountLike[],
+  transactions: readonly TrendTransactionLike[],
+  monthKeys: readonly string[],
+): NetWorthPoint[] {
+  const balanceByAccount = new Map<string, number>();
+  for (const account of accounts) {
+    balanceByAccount.set(account.id, account.openingBalanceMinor);
+  }
+
+  const sorted = [...transactions].sort((a, b) =>
+    a.occurredOn.localeCompare(b.occurredOn),
+  );
+
+  const points: NetWorthPoint[] = [];
+  let cursor = 0;
+  for (const monthKey of monthKeys) {
+    while (
+      cursor < sorted.length &&
+      sorted[cursor].occurredOn.slice(0, 7) <= monthKey
+    ) {
+      const tx = sorted[cursor];
+      cursor += 1;
+      const adds =
+        tx.type === 'income' || tx.type === 'adjustment';
+      if (balanceByAccount.has(tx.accountId)) {
+        const current = balanceByAccount.get(tx.accountId) ?? 0;
+        balanceByAccount.set(
+          tx.accountId,
+          adds ? current + tx.amountMinor : current - tx.amountMinor,
+        );
+      }
+      if (tx.type === 'transfer' && tx.transferAccountId) {
+        if (balanceByAccount.has(tx.transferAccountId)) {
+          const current = balanceByAccount.get(tx.transferAccountId) ?? 0;
+          balanceByAccount.set(
+            tx.transferAccountId,
+            current + tx.amountMinor,
+          );
+        }
+      }
+    }
+
+    const byCurrency = new Map<string, number>();
+    for (const account of accounts) {
+      byCurrency.set(
+        account.currency,
+        (byCurrency.get(account.currency) ?? 0) +
+          (balanceByAccount.get(account.id) ?? 0),
+      );
+    }
+    for (const [currency, netMinor] of byCurrency) {
+      points.push({ monthKey, currency, netMinor });
+    }
+  }
+
+  return points;
+}

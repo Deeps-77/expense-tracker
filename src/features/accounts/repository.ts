@@ -360,3 +360,18 @@ export async function countAccountTransactions(id: string): Promise<number> {
     );
   return row?.usageCount ?? 0;
 }
+
+/**
+ * Opening balance + currency for every account (archived included), the other
+ * half of the net-worth trend fold.
+ */
+export function accountsForTrendQuery() {
+  return db
+    .select({
+      id: accounts.id,
+      currency: accounts.currency,
+      openingBalanceMinor: accounts.openingBalanceMinor,
+    })
+    .from(accounts)
+    .where(isNull(accounts.deletedAt));
+}

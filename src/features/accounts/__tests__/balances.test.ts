@@ -1,6 +1,7 @@
 import {
   netWorthByCurrency,
   netWorthForCurrency,
+  netWorthTrend,
 } from '@/features/accounts/balances';
 
 describe('netWorthByCurrency', () => {
@@ -55,5 +56,51 @@ describe('netWorthForCurrency', () => {
 
   it('returns zero for an unknown currency', () => {
     expect(netWorthForCurrency(totals, 'EUR')).toBe(0);
+  });
+});
+
+describe('netWorthTrend', () => {
+  const accounts = [
+    { id: 'acc_a', currency: 'INR', openingBalanceMinor: 100_000 },
+    { id: 'acc_card', currency: 'INR', openingBalanceMinor: -20_000 },
+    { id: 'acc_usd', currency: 'USD', openingBalanceMinor: 5_000 },
+  ];
+
+  it('folds transactions month by month from opening balances', () => {
+    const points = netWorthTrend(
+      accounts,
+      [
+        { accountId: 'acc_a', transferAccountId: null, type: 'income', amountMinor: 50_000, occurredOn: '2026-10-05' },
+        { accountId: 'acc_a', transferAccountId: null, type: 'expense', amountMinor: 10_000, occurredOn: '2026-10-20' },
+        { accountId: 'acc_a', transferAccountId: 'acc_card', type: 'transfer', amountMinor: 30_000, occurredOn: '2026-11-02' },
+        { accountId: 'acc_card', transferAccountId: null, type: 'expense', amountMinor: 5_000, occurredOn: '2026-11-15' },
+      ],
+      ['2026-09', '2026-10', '2026-11'],
+    );
+
+    const inr = points.filter((point) => point.currency === 'INR');
+    // Sep: opening only (100k - 20k).
+    expect(inr[0]).toEqual({ monthKey: '2026-09', currency: 'INR', netMinor: 80_000 });
+    // Oct: +50k income -10k expense on acc_a.
+    expect(inr[1]?.netMinor).toBe(120_000);
+    // Nov: -30k out of acc_a, +30k into card (net zero), -5k card expense.
+    expect(inr[2]?.netMinor).toBe(115_000);
+
+    const usd = points.filter((point) => point.currency === 'USD');
+    expect(usd.every((point) => point.netMinor === 5_000)).toBe(true);
+  });
+
+  it('ignores transactions for unknown accounts', () => {
+    const points = netWorthTrend(
+      accounts,
+      [
+        { accountId: 'acc_missing', transferAccountId: null, type: 'income', amountMinor: 9_999, occurredOn: '2026-10-01' },
+      ],
+      ['2026-10'],
+    );
+
+    expect(
+      points.find((point) => point.currency === 'INR')?.netMinor,
+    ).toBe(80_000);
   });
 });

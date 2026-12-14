@@ -11,9 +11,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { accountsForTrendQuery } from '@/features/accounts/repository';
+import { netWorthTrend } from '@/features/accounts/balances';
 import { CategoryDonut } from '@/features/insights/CategoryDonut';
+import { CashflowTrend, type CashflowMonthPoint } from '@/features/insights/CashflowTrend';
 import { DailyTrendChart } from '@/features/insights/DailyTrendChart';
 import { MonthChangeCard } from '@/features/insights/MonthChangeCard';
+import { NetWorthSparkline, type NetWorthSparklinePoint } from '@/features/insights/NetWorthSparkline';
 import {
   compareMonths,
   currencyTotals,
@@ -22,10 +26,15 @@ import {
   sumMinor,
 } from '@/features/insights/aggregate';
 import { useCurrency } from '@/features/settings/useCurrency';
-import { transactionsQuery } from '@/features/transactions/repository';
+import {
+  cashflowTrendQuery,
+  transactionsForTrendQuery,
+  transactionsQuery,
+} from '@/features/transactions/repository';
 import {
   currentMonthKey,
   formatMonthLabel,
+  nextMonthStart,
   shiftMonthKey,
 } from '@/lib/dates';
 import { formatMoneyMinor } from '@/lib/money';
@@ -88,6 +97,85 @@ export default function InsightsScreen() {
     () => compareMonths(rows, previousData ?? [], activeCurrency),
     [rows, previousData, activeCurrency],
   );
+
+  // Six-month trend window ending at the selected month.
+  const trendMonthKeys = useMemo(() => {
+    const keys: string[] = [];
+    for (let offset = 5; offset >= 0; offset -= 1) {
+      keys.push(shiftMonthKey(monthKey, -offset));
+    }
+    return keys;
+  }, [monthKey]);
+  const trendKey = trendMonthKeys.join(',');
+
+  const { data: trendAccountData } = useLiveQuery(accountsForTrendQuery(), []);
+  const { data: trendTxData } = useLiveQuery(
+    transactionsForTrendQuery(nextMonthStart(monthKey)),
+    [monthKey],
+  );
+  const { data: cashflowData } = useLiveQuery(
+    cashflowTrendQuery(trendMonthKeys),
+    [trendKey],
+  );
+
+  const cashflowPoints = useMemo<CashflowMonthPoint[]>(() => {
+    const byMonth = new Map<
+      string,
+      { incomeMinor: number; expenseMinor: number }
+    >();
+    for (const key of trendMonthKeys) {
+      byMonth.set(key, { incomeMinor: 0, expenseMinor: 0 });
+    }
+    for (const row of cashflowData ?? []) {
+      if (row.currency !== activeCurrency) continue;
+      const entry = byMonth.get(row.monthKey);
+      if (!entry) continue;
+      if (row.type === 'income') {
+        entry.incomeMinor += row.totalMinor;
+      } else {
+        entry.expenseMinor += row.totalMinor;
+      }
+    }
+    return trendMonthKeys.map((key) => ({
+      monthKey: key,
+      incomeMinor: byMonth.get(key)?.incomeMinor ?? 0,
+      expenseMinor: byMonth.get(key)?.expenseMinor ?? 0,
+    }));
+  }, [cashflowData, trendMonthKeys, activeCurrency]);
+
+  const netWorthPoints = useMemo<NetWorthSparklinePoint[]>(() => {
+    const all = netWorthTrend(
+      trendAccountData ?? [],
+      trendTxData ?? [],
+      trendMonthKeys,
+    );
+    return all
+      .filter((point) => point.currency === activeCurrency)
+      .map((point) => ({
+        monthKey: point.monthKey,
+        netMinor: point.netMinor,
+      }));
+  }, [trendAccountData, trendTxData, trendMonthKeys, activeCurrency]);
+
+  const accountSpend = useMemo(() => {
+    const byAccount = new Map<
+      string,
+      { accountId: string; accountName: string | null; amountMinor: number }
+    >();
+    for (const row of currencyRows) {
+      if (!row.accountId) continue;
+      const entry = byAccount.get(row.accountId) ?? {
+        accountId: row.accountId,
+        accountName: row.accountName,
+        amountMinor: 0,
+      };
+      entry.amountMinor += row.amountMinor;
+      byAccount.set(row.accountId, entry);
+    }
+    return Array.from(byAccount.values()).sort(
+      (a, b) => b.amountMinor - a.amountMinor,
+    );
+  }, [currencyRows]);
 
   const thisMonth = currentMonthKey();
   const isCurrentMonth = monthKey === thisMonth;
@@ -266,8 +354,67 @@ export default function InsightsScreen() {
                 currency={activeCurrency}
               />
             </View>
+
+            {accountSpend.length > 0 ? (
+              <View style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <View>
+                    <Text style={styles.cardTitle}>By account</Text>
+                    <Text style={styles.cardSubtitle}>
+                      Where this month spending came from
+                    </Text>
+                  </View>
+                  <Text style={styles.cardMeta}>{activeCurrency}</Text>
+                </View>
+                <View style={styles.accountList}>
+                  {accountSpend.map((account) => (
+                    <View key={account.accountId} style={styles.accountRow}>
+                      <Text style={styles.accountName} numberOfLines={1}>
+                        {account.accountName ?? 'Account'}
+                      </Text>
+                      <Text style={styles.accountAmount}>
+                        {formatMoneyMinor(account.amountMinor, activeCurrency)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ) : null}
           </>
         )}
+
+        {data !== undefined ? (
+          <>
+            <View style={styles.card}>
+              <View style={styles.cardHeader}>
+                <View>
+                  <Text style={styles.cardTitle}>Cashflow trend</Text>
+                  <Text style={styles.cardSubtitle}>
+                    Income vs expenses, last 6 months
+                  </Text>
+                </View>
+                <Text style={styles.cardMeta}>{activeCurrency}</Text>
+              </View>
+              <CashflowTrend points={cashflowPoints} currency={activeCurrency} />
+            </View>
+
+            <View style={styles.card}>
+              <View style={styles.cardHeader}>
+                <View>
+                  <Text style={styles.cardTitle}>Net worth</Text>
+                  <Text style={styles.cardSubtitle}>
+                    Month-end total across all accounts
+                  </Text>
+                </View>
+                <Text style={styles.cardMeta}>{activeCurrency}</Text>
+              </View>
+              <NetWorthSparkline
+                points={netWorthPoints}
+                currency={activeCurrency}
+              />
+            </View>
+          </>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
@@ -473,6 +620,27 @@ const styles = StyleSheet.create({
   },
   legendAmount: {
     fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
+  },
+  accountList: {
+    marginTop: spacing.md,
+    gap: spacing.sm,
+  },
+  accountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+  },
+  accountName: {
+    flex: 1,
+    fontSize: typography.body,
+    color: colors.text,
+  },
+  accountAmount: {
+    fontSize: typography.body,
     fontWeight: '700',
     color: colors.text,
     fontVariant: ['tabular-nums'],
