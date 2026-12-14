@@ -730,11 +730,7 @@ export default function TransactionsScreen() {
                 ? 'No matching entries'
                 : `Nothing logged in ${formatMonthLabel(monthKey)}`}
             </Text>
-            <Text style={styles.emptyBody}>
-              {isFiltered
-                ? 'Try a different search term or clear your active filters.'
-                : 'Tap + to add an entry, or use the arrows above to browse other months.'}
-            </Text>
+            
             {isFiltered ? (
               <Pressable
                 accessibilityRole="button"

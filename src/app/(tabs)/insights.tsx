@@ -239,9 +239,7 @@ export default function InsightsScreen() {
             <Text style={styles.emptyTitle}>
               No expenses in {formatMonthLabel(monthKey)}
             </Text>
-            <Text style={styles.emptyBody}>
-              Add an expense, or use the arrows above to browse another month.
-            </Text>
+            
           </View>
         ) : (
           <>

@@ -12,7 +12,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { accountBalancesQuery } from '@/features/accounts/repository';
 import { BudgetSummaryCard } from '@/features/budgets/BudgetSummaryCard';
+import { computeBudgetProgress } from '@/features/budgets/progress';
 import { budgetLimitQuery } from '@/features/budgets/repository';
 import { goalsQuery } from '@/features/goals/repository';
 import { useCurrency } from '@/features/settings/useCurrency';
@@ -40,9 +42,13 @@ export default function BudgetsScreen() {
   const categoryBudgets = budgetData?.filter(
     (row) => row.categoryId != null,
   ) ?? [];
-  const accountBudgets = budgetData?.filter(
-    (row) => row.accountId != null && row.categoryId == null,
-  ) ?? [];
+  const accountBudgets = useMemo(
+    () =>
+      budgetData?.filter(
+        (row) => row.accountId != null && row.categoryId == null,
+      ) ?? [],
+    [budgetData],
+  );
 
   const { data, error } = useLiveQuery(
     transactionsQuery({ monthKey, types: ['expense'] }),
@@ -51,6 +57,27 @@ export default function BudgetsScreen() {
   const rows = useMemo(() => data ?? [], [data]);
 
   const { data: goalData } = useLiveQuery(goalsQuery());
+  const { data: accountData } = useLiveQuery(
+    accountBalancesQuery({ includeArchived: true }),
+  );
+  const accountsById = useMemo(
+    () => new Map((accountData ?? []).map((account) => [account.id, account])),
+    [accountData],
+  );
+  const activeAccounts = useMemo(
+    () => (accountData ?? []).filter((account) => !account.archived),
+    [accountData],
+  );
+  const nextUnbudgetedAccountId = useMemo(() => {
+    const budgetedIds = new Set(
+      accountBudgets.map((b) => b.accountId).filter(Boolean),
+    );
+    return (
+      activeAccounts.find((account) => !budgetedIds.has(account.id))?.id ??
+      activeAccounts[0]?.id ??
+      null
+    );
+  }, [activeAccounts, accountBudgets]);
 
   const totals = useMemo(() => {
     const byCurrency = new Map<string, number>();
@@ -180,19 +207,96 @@ export default function BudgetsScreen() {
               </View>
             ) : null}
 
-            {accountBudgets.length > 0 ? (
+            {accountBudgets.length > 0 || activeAccounts.length > 0 ? (
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Account budgets</Text>
-                {accountBudgets.map((b) => (
-                  <View key={b.id} style={styles.budgetRow}>
-                    <Text style={styles.budgetRowLabel}>{b.accountId ?? 'Account'}</Text>
-                    <Text style={styles.budgetRowAmount}>
-                      {formatMoneyMinor(byAccount.get(b.accountId ?? '') ?? 0, b.currency)}
-                      {' / '}
-                      {formatMoneyMinor(b.amountMinor, b.currency)}
-                    </Text>
-                  </View>
-                ))}
+                <View style={styles.cardHeaderRow}>
+                  <Text style={styles.cardTitle}>Account budgets</Text>
+                  {nextUnbudgetedAccountId ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() =>
+                        router.push({
+                          pathname: '/budget',
+                          params: {
+                            month: monthKey,
+                            accountId: nextUnbudgetedAccountId,
+                          },
+                        })
+                      }
+                      hitSlop={8}>
+                      <Text style={styles.cardAction}>+ Add</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                {accountBudgets.length === 0 ? (
+                  <Text style={styles.mutedBody}>
+                    Set separate monthly limits for individual bank accounts.
+                  </Text>
+                ) : (
+                  accountBudgets.map((b) => {
+                    const account = b.accountId
+                      ? accountsById.get(b.accountId)
+                      : undefined;
+                    const spentMinor = byAccount.get(b.accountId ?? '') ?? 0;
+                    const progress = computeBudgetProgress(
+                      spentMinor,
+                      b.amountMinor,
+                    );
+                    const barColor =
+                      progress.status === 'over'
+                        ? colors.danger
+                        : progress.status === 'warning'
+                          ? colors.warning
+                          : colors.primary;
+                    return (
+                      <Pressable
+                        key={b.id}
+                        accessibilityRole="button"
+                        onPress={() =>
+                          router.push({
+                            pathname: '/budget',
+                            params: {
+                              month: monthKey,
+                              accountId: b.accountId ?? undefined,
+                            },
+                          })
+                        }
+                        style={({ pressed }) => [
+                          styles.accountBudgetItem,
+                          pressed && styles.goalRowPressed,
+                        ]}>
+                        <View style={styles.budgetRow}>
+                          <View style={styles.accountLabelRow}>
+                            {account ? (
+                              <Text style={styles.accountBudgetEmoji}>
+                                {account.icon}
+                              </Text>
+                            ) : null}
+                            <Text style={styles.budgetRowLabel} numberOfLines={1}>
+                              {account?.name ?? b.accountId ?? 'Account'}
+                            </Text>
+                          </View>
+                          <Text style={styles.budgetRowAmount}>
+                            {formatMoneyMinor(spentMinor, b.currency)}
+                            {' / '}
+                            {formatMoneyMinor(b.amountMinor, b.currency)}
+                          </Text>
+                        </View>
+                        <View style={styles.accountProgressTrack}>
+                          <View
+                            style={[
+                              styles.accountProgressFill,
+                              {
+                                width: `${Math.round(progress.barRatio * 100)}%`,
+                                backgroundColor: barColor,
+                              },
+                            ]}
+                          />
+                        </View>
+                      </Pressable>
+                    );
+                  })
+                )}
               </View>
             ) : null}
 
@@ -288,11 +392,6 @@ export default function BudgetsScreen() {
                 <Text style={styles.addGoalLabel}>Create a savings goal</Text>
               </Pressable>
             )}
-
-            <Text style={styles.footnote}>
-              Only expenses in the budget currency count toward the limit.
-              Transfers between your own accounts are never spending.
-            </Text>
           </>
         )}
       </ScrollView>
@@ -382,6 +481,40 @@ const styles = StyleSheet.create({
     fontSize: typography.heading,
     fontWeight: '700',
     color: colors.text,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.xs,
+  },
+  cardAction: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  accountBudgetItem: {
+    paddingVertical: spacing.sm,
+    gap: 6,
+  },
+  accountLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    flex: 1,
+  },
+  accountBudgetEmoji: {
+    fontSize: 16,
+  },
+  accountProgressTrack: {
+    height: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceMuted,
+    overflow: 'hidden',
+  },
+  accountProgressFill: {
+    height: '100%',
+    borderRadius: radius.pill,
   },
   mutedBody: {
     marginTop: spacing.sm,

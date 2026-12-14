@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 
+import { accountBalancesQuery, type AccountWithBalance } from '@/features/accounts/repository';
 import {
   budgetLimitQuery,
   setBudgetLimitForMonth,
@@ -32,12 +33,19 @@ import { colors, radius, spacing, typography } from '@/ui/theme';
 
 interface BudgetFormProps {
   initialMonthKey: string;
+  initialAccountId?: string | null;
 }
 
-export function BudgetForm({ initialMonthKey }: BudgetFormProps) {
+export function BudgetForm({
+  initialMonthKey,
+  initialAccountId = null,
+}: BudgetFormProps) {
   const { data, error, updatedAt } = useLiveQuery(
     budgetLimitQuery(initialMonthKey),
     [initialMonthKey],
+  );
+  const { data: accountData, updatedAt: accountsUpdatedAt } = useLiveQuery(
+    accountBalancesQuery({ includeArchived: false }),
   );
 
   if (error) {
@@ -49,7 +57,7 @@ export function BudgetForm({ initialMonthKey }: BudgetFormProps) {
     );
   }
 
-  if (updatedAt === undefined) {
+  if (updatedAt === undefined || accountsUpdatedAt === undefined) {
     return (
       <View style={styles.centered}>
         <ActivityIndicator color={colors.primary} />
@@ -57,31 +65,59 @@ export function BudgetForm({ initialMonthKey }: BudgetFormProps) {
     );
   }
 
-  const overallBudget = data?.find((row) => row.categoryId == null && row.accountId == null) ?? null;
+  const budgets = (data ?? []).filter((row) => row.categoryId == null);
+  const accounts = accountData ?? [];
 
   return (
     <BudgetEditor
       initialMonthKey={initialMonthKey}
-      initialBudget={overallBudget}
+      initialAccountId={initialAccountId}
+      budgets={budgets}
+      accounts={accounts}
     />
   );
 }
 
 interface BudgetEditorProps {
   initialMonthKey: string;
-  initialBudget: BudgetLimit | null;
+  initialAccountId: string | null;
+  budgets: readonly BudgetLimit[];
+  accounts: readonly AccountWithBalance[];
 }
 
-function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
+function BudgetEditor({
+  initialMonthKey,
+  initialAccountId,
+  budgets,
+  accounts,
+}: BudgetEditorProps) {
   const preferredCurrency = useCurrency();
-  const currency = initialBudget?.currency ?? preferredCurrency;
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(
+    initialAccountId,
+  );
+  const selectedAccount =
+    accounts.find((account) => account.id === selectedAccountId) ?? null;
+  const activeBudget =
+    budgets.find((row) => (row.accountId ?? null) === selectedAccountId) ?? null;
+  const currency =
+    activeBudget?.currency ?? selectedAccount?.currency ?? preferredCurrency;
 
   const [amount, setAmount] = useState(() =>
-    initialBudget ? formatAmountInput(initialBudget.amountMinor) : '',
+    activeBudget ? formatAmountInput(activeBudget.amountMinor) : '',
   );
-  const [rollover, setRollover] = useState(initialBudget?.rollover ?? false);
+  const [rollover, setRollover] = useState(activeBudget?.rollover ?? false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const selectScope = (nextAccountId: string | null) => {
+    if (nextAccountId === selectedAccountId) return;
+    setSelectedAccountId(nextAccountId);
+    const matching =
+      budgets.find((row) => (row.accountId ?? null) === nextAccountId) ?? null;
+    setAmount(matching ? formatAmountInput(matching.amountMinor) : '');
+    setRollover(matching?.rollover ?? false);
+    setError(null);
+  };
 
   const handleSave = async () => {
     if (saving) return;
@@ -100,7 +136,7 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
         initialMonthKey,
         parsed.amountMinor,
         currency,
-        null,
+        selectedAccountId,
         null,
         rollover,
       );
@@ -113,10 +149,14 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
     }
   };
 
+  const scopeLabel = selectedAccount
+    ? `${selectedAccount.name} budget`
+    : 'overall budget';
+
   const confirmDelete = () => {
     Alert.alert(
       'Remove budget?',
-      `The budget for ${formatMonthLabel(
+      `The ${scopeLabel} for ${formatMonthLabel(
         initialMonthKey,
       )} will be removed. Your expenses are kept.`,
       [
@@ -125,7 +165,7 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
           text: 'Remove',
           style: 'destructive',
           onPress: () => {
-            void softDeleteBudgetLimit(initialMonthKey)
+            void softDeleteBudgetLimit(initialMonthKey, selectedAccountId, null)
               .then(() => router.back())
               .catch((reason: unknown) => {
                 Alert.alert(
@@ -154,13 +194,64 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
           {formatMonthLabel(initialMonthKey)}
         </Text>
         <Text style={styles.subtitle}>
-          One limit for the whole month. Only {currency} expenses count toward
-          it.
+          {selectedAccount
+            ? `Limit for ${selectedAccount.name}. Only ${currency} expenses.`
+            : `One limit for the whole month. Only ${currency} expenses count toward it.`}
         </Text>
+
+        {accounts.length > 0 ? (
+          <View style={styles.scopeSection}>
+            <Text style={styles.scopeLabel}>Applies to</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.scopeRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: selectedAccountId == null }}
+                onPress={() => selectScope(null)}
+                style={[
+                  styles.scopeChip,
+                  selectedAccountId == null && styles.scopeChipActive,
+                ]}>
+                <Text
+                  style={[
+                    styles.scopeChipText,
+                    selectedAccountId == null && styles.scopeChipTextActive,
+                  ]}>
+                  All accounts
+                </Text>
+              </Pressable>
+              {accounts.map((account) => {
+                const selected = selectedAccountId === account.id;
+                return (
+                  <Pressable
+                    key={account.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => selectScope(account.id)}
+                    style={[
+                      styles.scopeChip,
+                      selected && styles.scopeChipActive,
+                    ]}>
+                    <Text style={styles.scopeEmoji}>{account.icon}</Text>
+                    <Text
+                      style={[
+                        styles.scopeChipText,
+                        selected && styles.scopeChipTextActive,
+                      ]}>
+                      {account.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
 
         <Text style={styles.amountLabel}>Budget amount ({currency})</Text>
         <TextInput
-          autoFocus={!initialBudget}
+          autoFocus={!activeBudget}
           value={amount}
           onChangeText={(value) => {
             setAmount(value);
@@ -213,13 +304,13 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
           <Text style={styles.saveLabel}>
             {saving
               ? 'Saving…'
-              : initialBudget
+              : activeBudget
                 ? 'Update budget'
                 : 'Save budget'}
           </Text>
         </Pressable>
 
-        {initialBudget ? (
+        {activeBudget ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Remove monthly budget"
@@ -238,10 +329,7 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
           </Pressable>
         ) : null}
 
-        <Text style={styles.footnote}>
-          To set a budget for another month, pick that month on the Budgets
-          tab first and open the budget card there.
-        </Text>
+        
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -289,6 +377,48 @@ const styles = StyleSheet.create({
     fontSize: typography.body,
     color: colors.textMuted,
     lineHeight: 22,
+  },
+  scopeSection: {
+    marginTop: spacing.lg,
+  },
+  scopeLabel: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: spacing.xs,
+  },
+  scopeRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+  },
+  scopeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: spacing.xs + 2,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  scopeChipActive: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primary,
+  },
+  scopeEmoji: {
+    fontSize: 14,
+  },
+  scopeChipText: {
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  scopeChipTextActive: {
+    color: colors.primary,
+    fontWeight: '700',
   },
   amountLabel: {
     marginTop: spacing.xl,

@@ -63,13 +63,18 @@ export async function setBudgetLimitForMonth(
         amountMinor,
         currency,
         rollover,
+        deletedAt: null,
         updatedAt: now,
       },
     });
 }
 
 /** Soft-delete a budget limit row. */
-export async function softDeleteBudgetLimit(monthKey: string, accountId?: string | null, categoryId?: string | null): Promise<void> {
+export async function softDeleteBudgetLimit(
+  monthKey: string,
+  accountId: string | null = null,
+  categoryId: string | null = null,
+): Promise<void> {
   const now = Date.now();
   await db
     .update(budgetLimits)
@@ -77,8 +82,12 @@ export async function softDeleteBudgetLimit(monthKey: string, accountId?: string
     .where(and(
       eq(budgetLimits.month, monthKey),
       isNull(budgetLimits.deletedAt),
-      ...(accountId != null ? [eq(budgetLimits.accountId, accountId)] : []),
-      ...(categoryId != null ? [eq(budgetLimits.categoryId, categoryId)] : []),
+      accountId != null
+        ? eq(budgetLimits.accountId, accountId)
+        : isNull(budgetLimits.accountId),
+      categoryId != null
+        ? eq(budgetLimits.categoryId, categoryId)
+        : isNull(budgetLimits.categoryId),
     ));
 }
 

@@ -261,11 +261,6 @@ export default function AccountsScreen() {
                 </View>
               </>
             ) : null}
-
-            <Text style={styles.footnote}>
-              Transfers move money between accounts without counting as
-              spending. Credit cards and loans subtract from net worth.
-            </Text>
           </>
         )}
       </ScrollView>

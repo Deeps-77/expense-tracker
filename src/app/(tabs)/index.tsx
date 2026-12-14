@@ -256,7 +256,7 @@ export default function HomeScreen() {
                 <Text style={styles.mutedBody}>
                   {isCurrentMonth
                     ? 'No income or expenses logged this month yet.'
-                    : `No income or expenses logged in ${formatMonthLabel(monthKey)}.`}
+                    : `No income or expenses in ${formatMonthLabel(monthKey)}.`}
                 </Text>
               ) : (
                 cashflow.map((entry) => (
@@ -437,11 +437,6 @@ export default function HomeScreen() {
                 ))}
               </View>
             )}
-
-            <Text style={styles.footnote}>
-              Balances update as you log entries and import statements. All
-              data stays on this device.
-            </Text>
           </>
         )}
       </ScrollView>
