@@ -1,9 +1,16 @@
 import { MINOR_UNITS_PER_UNIT } from '@/lib/constants';
 
+export type CsvTransactionType =
+  | 'expense'
+  | 'income'
+  | 'transfer'
+  | 'investment'
+  | 'adjustment';
+
 /** The transaction fields written to the CSV, newest-agnostic order supplied. */
 export interface CsvTransaction {
   occurredOn: string;
-  type: 'expense' | 'income';
+  type: CsvTransactionType;
   categoryName: string | null;
   amountMinor: number;
   currency: string;

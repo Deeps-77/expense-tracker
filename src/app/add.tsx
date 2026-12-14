@@ -1,28 +1,64 @@
-import { router } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 
-import { useCurrency } from '@/features/settings/useCurrency';
-import { addTransaction } from '@/features/transactions/repository';
+import {
+  addTransaction,
+  addTransfer,
+} from '@/features/transactions/repository';
 import {
   TransactionForm,
+  type FormTransactionType,
   type TransactionFormValues,
 } from '@/features/transactions/TransactionForm';
 
 export default function AddTransactionScreen() {
-  const currency = useCurrency();
+  const { type } = useLocalSearchParams<{ type?: string }>();
+  const initialType: FormTransactionType =
+    type === 'transfer' ? 'transfer' : type === 'income' ? 'income' : 'expense';
 
   const handleSubmit = async (values: TransactionFormValues) => {
-    await addTransaction({
-      ...values,
-      currency,
-    });
+    if (values.type === 'transfer') {
+      if (!values.transferAccountId) {
+        throw new Error('Choose the account receiving the money.');
+      }
+      await addTransfer({
+        fromAccountId: values.accountId,
+        toAccountId: values.transferAccountId,
+        amountMinor: values.amountMinor,
+        occurredOn: values.occurredOn,
+        note: values.note,
+      });
+    } else {
+      await addTransaction({
+        accountId: values.accountId,
+        amountMinor: values.amountMinor,
+        categoryId: values.categoryId,
+        occurredOn: values.occurredOn,
+        note: values.note,
+        type: values.type,
+      });
+    }
     router.back();
   };
 
   return (
-    <TransactionForm
-      currency={currency}
-      submitLabel="Save expense"
-      onSubmit={handleSubmit}
-    />
+    <>
+      <Stack.Screen
+        options={{
+          title:
+            initialType === 'transfer'
+              ? 'Add transfer'
+              : initialType === 'income'
+                ? 'Add income'
+                : 'Add expense',
+        }}
+      />
+      <TransactionForm
+        initialType={initialType}
+        submitLabel={
+          initialType === 'transfer' ? 'Save transfer' : 'Save entry'
+        }
+        onSubmit={handleSubmit}
+      />
+    </>
   );
 }

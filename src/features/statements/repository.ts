@@ -1,29 +1,71 @@
-import { max } from 'drizzle-orm';
+import { and, eq, inArray, isNull, max } from 'drizzle-orm';
 import { randomUUID } from 'expo-crypto';
 
 import { db } from '@/db/client';
-import { categories, transactions } from '@/db/schema';
+import {
+  accounts,
+  categories,
+  statementImports,
+  transactions,
+} from '@/db/schema';
 import type {
   ExtractedExpense,
   NewCategorySpec,
+  ParsedStatement,
 } from '@/features/statements/types';
+import { transactionFingerprint } from '@/features/statements/fingerprint';
+
+export interface ImportStatementOptions {
+  accountId: string;
+  fileName: string;
+  format: ParsedStatement['format'];
+  /** Total rows the parser produced, before selection. */
+  rowCount: number;
+  /** Rows the parser skipped as invalid. */
+  parserSkippedRows?: number;
+  diagnostics?: ParsedStatement['pdfDiagnostics'];
+}
 
 export interface ImportStatementResult {
   importedCount: number;
   createdCategoriesCount: number;
+  /** Selected rows already present in this account. */
+  duplicateCount: number;
+  importId: string;
 }
 
 /**
- * Persists selected extracted expenses and any newly required categories in a
- * single SQLite transaction so partial imports cannot happen.
+ * Persists selected extracted expenses, any newly required categories, and an
+ * import-history row in a single SQLite transaction.
+ *
+ * Imported rows store a fingerprint (date + amount + normalised text). Re-
+ * importing the same statement skips rows that are already in the account.
+ * The account's currency is authoritative; a statement never mixes currencies
+ * inside one account.
  */
 export async function importStatementExpenses(
   expenses: readonly ExtractedExpense[],
   newCategories: readonly NewCategorySpec[],
+  options: ImportStatementOptions,
 ): Promise<ImportStatementResult> {
   const selected = expenses.filter((item) => item.selected);
+  const [account] = await db
+    .select({ currency: accounts.currency })
+    .from(accounts)
+    .where(and(eq(accounts.id, options.accountId), eq(accounts.archived, false)))
+    .limit(1);
+
+  if (!account) {
+    throw new Error('Choose an account before importing.');
+  }
+
   if (selected.length === 0) {
-    return { importedCount: 0, createdCategoriesCount: 0 };
+    return {
+      importedCount: 0,
+      createdCategoriesCount: 0,
+      duplicateCount: 0,
+      importId: '',
+    };
   }
 
   // Only create new categories that are actually referenced by selected rows.
@@ -36,8 +78,71 @@ export async function importStatementExpenses(
     neededNewKeys.has(cat.tempKey),
   );
 
+  const fingerprinted = selected.map((item) => ({
+    item,
+    fingerprint: transactionFingerprint(
+      item.occurredOn,
+      item.amountMinor,
+      item.note,
+    ),
+  }));
+
+  const dateKeys = Array.from(
+    new Set(fingerprinted.map((entry) => entry.item.occurredOn)),
+  );
+
+  const existing = await db
+    .select({ fingerprint: transactions.fingerprint })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.accountId, options.accountId),
+        isNull(transactions.deletedAt),
+        inArray(transactions.occurredOn, dateKeys),
+        inArray(
+          transactions.fingerprint,
+          fingerprinted.map((entry) => entry.fingerprint),
+        ),
+      ),
+    );
+
+  const existingFingerprints = new Set(
+    existing
+      .map((row) => row.fingerprint)
+      .filter((value): value is string => Boolean(value)),
+  );
+
+  const seen = new Set<string>();
+  const toInsert = fingerprinted.filter(({ fingerprint }) => {
+    if (existingFingerprints.has(fingerprint) || seen.has(fingerprint)) {
+      return false;
+    }
+    seen.add(fingerprint);
+    return true;
+  });
+
+  const duplicateCount = fingerprinted.length - toInsert.length;
+
   return db.transaction(async (tx) => {
     const now = Date.now();
+    const importId = randomUUID();
+
+    await tx.insert(statementImports).values({
+      id: importId,
+      accountId: options.accountId,
+      fileName: options.fileName,
+      format: options.format,
+      pageCount: options.diagnostics?.pageCount ?? null,
+      rowCount: options.rowCount,
+      importedCount: toInsert.length,
+      skippedCount: duplicateCount + (options.parserSkippedRows ?? 0),
+      diagnostics: options.diagnostics
+        ? JSON.stringify(options.diagnostics)
+        : null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
     const keyToCategoryId = new Map<string, string>();
 
     if (categoriesToCreate.length > 0) {
@@ -61,31 +166,39 @@ export async function importStatementExpenses(
       }
     }
 
-    await tx.insert(transactions).values(
-      selected.map((item) => {
-        const resolvedCategoryId =
-          item.categoryId ??
-          (item.pendingCategoryKey
-            ? (keyToCategoryId.get(item.pendingCategoryKey) ?? null)
-            : null);
+    if (toInsert.length > 0) {
+      await tx.insert(transactions).values(
+        toInsert.map(({ item, fingerprint }) => {
+          const resolvedCategoryId =
+            item.categoryId ??
+            (item.pendingCategoryKey
+              ? (keyToCategoryId.get(item.pendingCategoryKey) ?? null)
+              : null);
 
-        return {
-          id: randomUUID(),
-          type: 'expense' as const,
-          amountMinor: item.amountMinor,
-          currency: item.currency,
-          categoryId: resolvedCategoryId,
-          occurredOn: item.occurredOn,
-          note: item.note.trim() || null,
-          createdAt: now,
-          updatedAt: now,
-        };
-      }),
-    );
+          return {
+            id: randomUUID(),
+            accountId: options.accountId,
+            type: 'expense' as const,
+            amountMinor: item.amountMinor,
+            currency: account.currency,
+            categoryId: resolvedCategoryId,
+            statementImportId: importId,
+            fingerprint,
+            status: 'cleared' as const,
+            occurredOn: item.occurredOn,
+            note: item.note.trim() || null,
+            createdAt: now,
+            updatedAt: now,
+          };
+        }),
+      );
+    }
 
     return {
-      importedCount: selected.length,
+      importedCount: toInsert.length,
       createdCategoriesCount: categoriesToCreate.length,
+      duplicateCount,
+      importId,
     };
   });
 }

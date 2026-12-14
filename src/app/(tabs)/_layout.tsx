@@ -1,7 +1,29 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Tabs } from 'expo-router';
+import type { ComponentProps } from 'react';
+import type { ColorValue } from 'react-native';
 
 import { colors } from '@/ui/theme';
+
+type IconName = ComponentProps<typeof Ionicons>['name'];
+
+function tabIcon(name: IconName) {
+  return function TabBarIcon({
+    color,
+    size,
+  }: {
+    color: ColorValue | null;
+    size: number;
+  }) {
+    return (
+      <Ionicons
+        name={name}
+        size={size}
+        color={typeof color === 'string' ? color : colors.textMuted}
+      />
+    );
+  };
+}
 
 export default function TabsLayout() {
   return (
@@ -15,7 +37,7 @@ export default function TabsLayout() {
           borderTopColor: colors.border,
         },
         tabBarLabelStyle: {
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: '600',
         },
       }}>
@@ -23,39 +45,35 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Home',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons
-              name="wallet-outline"
-              size={size}
-              color={typeof color === 'string' ? color : colors.textMuted}
-            />
-          ),
+          tabBarIcon: tabIcon('home-outline'),
+        }}
+      />
+      <Tabs.Screen
+        name="accounts"
+        options={{
+          title: 'Accounts',
+          tabBarIcon: tabIcon('wallet-outline'),
+        }}
+      />
+      <Tabs.Screen
+        name="transactions"
+        options={{
+          title: 'Transactions',
+          tabBarIcon: tabIcon('swap-vertical-outline'),
+        }}
+      />
+      <Tabs.Screen
+        name="budgets"
+        options={{
+          title: 'Budgets',
+          tabBarIcon: tabIcon('flag-outline'),
         }}
       />
       <Tabs.Screen
         name="insights"
         options={{
           title: 'Insights',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons
-              name="pie-chart-outline"
-              size={size}
-              color={typeof color === 'string' ? color : colors.textMuted}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="settings"
-        options={{
-          title: 'Settings',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons
-              name="options-outline"
-              size={size}
-              color={typeof color === 'string' ? color : colors.textMuted}
-            />
-          ),
+          tabBarIcon: tabIcon('stats-chart-outline'),
         }}
       />
     </Tabs>

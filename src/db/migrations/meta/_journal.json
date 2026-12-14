@@ -8,6 +8,13 @@
       "when": 1797139351211,
       "tag": "0000_nosy_eternals",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797257144134,
+      "tag": "0001_gray_killmonger",
+      "breakpoints": true
     }
   ]
 }

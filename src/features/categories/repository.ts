@@ -24,6 +24,9 @@ export const DEFAULT_CATEGORIES = [
   { id: 'cat_fun', name: 'Fun', emoji: '🎉', color: '#F59E0B' },
   { id: 'cat_home', name: 'Home', emoji: '🏠', color: '#14B8A6' },
   { id: 'cat_education', name: 'Education', emoji: '📚', color: '#6366F1' },
+  { id: 'cat_salary', name: 'Salary', emoji: '💰', color: '#059669' },
+  { id: 'cat_interest', name: 'Interest', emoji: '🏦', color: '#0EA5E9' },
+  { id: 'cat_gift', name: 'Gifts', emoji: '🎁', color: '#EC4899' },
   { id: 'cat_other', name: 'Other', emoji: '🏷️', color: '#64748B' },
 ] as const;
 

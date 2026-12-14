@@ -2,7 +2,7 @@
 
 Android-first, local-first expense tracker built with Expo (SDK 58), React Native, TypeScript, Drizzle ORM, and SQLite.
 
-**Current status: Milestone 6** — scaffold, sync-ready data layer, add/edit/delete expenses, native date picker, category management, configurable currency (INR/USD/EUR/GBP), month navigation, search, filters, live insights charts, monthly budgets with progress, CSV export, and a local daily reminder. The schema is designed to be sync-ready even though sync itself is not enabled yet.
+**Current status: Milestone 8** — multiple bank/cash/credit accounts, income and transfers alongside expenses, net worth by currency, a five-tab finance layout, PDF/Excel/CSV statement import with a visual column mapper, plus the earlier category management, currency choice, month navigation, search/filters, insights charts, monthly budget, CSV export, and daily reminder. Data stays on-device and the schema is sync-ready even though sync itself is not enabled yet.
 
 ## Stack
 
@@ -32,17 +32,19 @@ Install **Expo Go** on an Android phone and scan the QR code. No Android Studio 
 
 ## Using the app
 
-- **Add** — tap the **+** button, enter an amount, pick a category and date, and optionally add a note.
-- **Edit** — tap any expense row to change its amount, category, date, or note.
-- **Delete** — tap **Delete expense** on the edit screen, or long-press a row on Home.
-- **Categories** — **Settings → Categories** to add, rename, recolor, or delete categories. Deleting a category hides it from new expenses; existing expenses keep their label.
-- **Dates & Month navigation** — the date picker defaults to today and can backdate an expense. Use the month arrows (and **This month** shortcut) on Home to browse any month, or toggle **All months** in the filter panel.
-- **Search & Filters** — search expenses by note or category name, filter by one or more categories via the horizontal chip bar, and sort by newest, oldest, highest, or lowest amount.
-- **Currency** — **Settings → Currency** switches between INR, USD, EUR, and GBP (USD is the initial default). The choice applies to new expenses; existing transactions keep the currency they were saved in. If a month has mixed currencies, Home shows a total per currency instead of adding unlike units.
-- **Insights** — the Insights tab has its own month switcher, a category donut with a legend, a daily spending bar chart, and a month-over-month card. Tap a bar to see that day's total. Categories are ordered by spend, and months with more than one currency get currency chips so chart data is never mixed. The comparison only uses the selected currency and the immediately preceding month.
-- **Monthly budget** — pick a month on Home and tap **Set a monthly budget** (or use **Settings → Monthly budget** for the current month). Enter one limit; Home then shows spend against it, a progress bar, and how much is left or over. The bar turns amber at 80% and red when the limit is exceeded. A budget keeps the currency it was saved in, and only expenses in that currency count toward it.
-- **CSV export** — **Settings → Export CSV** builds a spreadsheet of all transactions or the current month and opens the Android share sheet. The file is written to the app cache; nothing is uploaded. Columns are date, type, category, amount, currency, and note, with RFC 4180 escaping and a UTF-8 BOM for Excel.
-- **Daily reminder** — **Settings → Daily reminder** turns on one local notification per day at a chosen time. Android 13+ asks for notification permission on first save. The reminder is scheduled on-device and can be changed or turned off at any time; no account or server is involved.
+- **Tabs** — **Home** (net worth, this month's income/expenses, accounts, recent entries), **Accounts**, **Transactions**, **Budgets**, and **Insights**. Settings is the gear on Home.
+- **Add** — tap **+**, choose **Expense**, **Income**, or **Transfer**, then pick the account, amount, category (not for transfers), and date. Transfers move money between two accounts in the same currency and never count as spending.
+- **Accounts** — add a bank, cash, wallet, credit-card, investment, or loan account with its own currency and opening balance. Credit cards and loans are liabilities: enter the amount owed and it subtracts from net worth. An account with history can be archived instead of deleted, and the last active account is protected.
+- **Net worth** — Home and Accounts total assets minus liabilities, grouped by currency. Amounts are never converted between currencies; accounts in different currencies get separate cards.
+- **Edit/Delete** — tap any entry to change its type, account, amount, category, date, or note. Long-press a row to delete it. Deleting a transfer removes both sides because it is one row.
+- **Categories** — **Settings → Categories** to add, rename, recolor, or delete categories. Deleting a category hides it from new entries; existing entries keep their label.
+- **Search & filters** — the Transactions tab filters by month, search text, type, one or more categories, one or more accounts, and sort order. The account filter includes incoming transfers.
+- **Statement import** — **Accounts → Import** or **Settings → Import statement**. Pick the destination account first, then a digital PDF, Excel (`.xlsx`/`.xls`), or CSV file. When a PDF layout is not recognised, the column mapper lets you assign Date, Description, Debit, Credit, and Balance by tapping the column headers, previews the rows, and can save the mapping as a template. Re-importing the same statement skips rows that are already in that account. Scanned/image-only PDFs show a clear "no text" error instead.
+- **Currency** — **Settings → Currency** sets the default for new accounts. Each account keeps one currency, and transactions inherit their account's currency.
+- **Insights** — a month switcher, category donut with legend, daily spending bars, and a month-over-month card. Categories are ordered by spend and currencies are never mixed.
+- **Budgets** — the Budgets tab picks a month and shows spend against the monthly limit, with a progress bar that turns amber at 80% and red when over. A budget keeps its currency, and transfers/investments never count as spending.
+- **CSV export** — **Settings → Export CSV** builds a spreadsheet of every transaction or the current month and opens the Android share sheet. The file is written to the app cache; nothing is uploaded.
+- **Daily reminder** — **Settings → Daily reminder** schedules one local notification per day. Android 13+ asks for notification permission on first save; no account or server is involved.
 
 All deletes are soft (`deleted_at`), so nothing is physically removed — that keeps the door open for sync and tombstones later.
 
@@ -83,7 +85,7 @@ The repository is public, but only invited collaborators can push to it. The own
 
 **Rules of the road**
 
-- Never hand-edit files under `src/db/migrations/` — edit `src/db/schema.ts` and run `npm run db:generate`.
+- Never hand-edit generated schema DDL — edit `src/db/schema.ts` and run `npm run db:generate`. Data backfills inside a generated migration (as in `0001`) are the one deliberate exception; validate them against a copy of the old schema before committing.
 - Screens go through repositories in `src/features/*`; no SQL in components.
 - The money/date invariants in [Data model](#data-model) are non-negotiable.
 - Never commit `node_modules`, `.expo`, `dist`, or credentials.
@@ -98,33 +100,43 @@ Each developer runs `npx expo start` on their own machine and scans the QR code 
 src/
   app/                        # Expo Router routes only
     _layout.tsx               # Stack + migration/seed gate
-    (tabs)/_layout.tsx        # JS tab bar
-    (tabs)/index.tsx          # Home: month total + transactions
+    (tabs)/_layout.tsx        # five-tab bar
+    (tabs)/index.tsx          # Home: net worth, month cashflow, accounts, recent
+    (tabs)/accounts.tsx       # accounts, balances, net worth, archive
+    (tabs)/transactions.tsx   # ledger with type/account/category filters
+    (tabs)/budgets.tsx        # monthly budget progress
     (tabs)/insights.tsx       # category donut + daily trend
-    (tabs)/settings.tsx       # preferences, export, reminders, app info
-    add.tsx                   # add-expense modal
-    edit/[id].tsx             # edit/delete-expense modal
+    settings.tsx              # preferences, import/export, reminders, app info
+    account-form.tsx          # add/edit/archive an account
+    add.tsx                   # add expense/income/transfer modal
+    edit/[id].tsx             # edit/delete an entry modal
     currency.tsx              # currency picker modal
     budget.tsx                # set/remove a month's budget
     categories.tsx            # category list modal
     category-form.tsx         # new/edit-category modal
     export.tsx                # CSV export modal
+    import-statement.tsx      # file picker, column mapper, import preview
     reminder.tsx              # daily reminder modal
   db/
     schema.ts                 # Drizzle table definitions
     client.ts                 # SQLite connection (WAL, FK, change listener)
     migrations/               # generated by drizzle-kit — commit these
   features/
-    transactions/repository.ts
-    transactions/filters.ts          # search, category, and sort filter helpers
-    transactions/TransactionForm.tsx   # shared add/edit form + date picker
+    accounts/repository.ts    # CRUD, archive, live balances
+    accounts/balances.ts      # net-worth grouped by currency
+    accounts/AccountForm.tsx
+    transactions/repository.ts    # ledger queries, add/update, transfers
+    transactions/filters.ts       # search/type/account/category/sort helpers
+    transactions/types.ts         # entry vs ledger transaction types
+    transactions/TransactionForm.tsx
     categories/repository.ts  # seed, create, update, soft delete
     categories/CategoryForm.tsx
+    statements/               # parsers, PDF text extraction, column mapping
     insights/aggregate.ts     # pure currency/category/daily/month comparison
     insights/CategoryDonut.tsx
     insights/DailyTrendChart.tsx
     insights/MonthChangeCard.tsx
-    budgets/repository.ts     # live budget lookup, upsert, soft delete
+    budgets/repository.ts     # monthly budget lookup, upsert, soft delete
     budgets/progress.ts       # pure spend-vs-budget math and thresholds
     budgets/BudgetSummaryCard.tsx
     budgets/BudgetForm.tsx
@@ -146,19 +158,25 @@ src/
 
 ## Data model
 
-- `transactions` — `amount_minor` (integer cents), `currency`, `category_id`, `occurred_on` (`YYYY-MM-DD`), `note`, timestamps, `deleted_at`
+- `accounts` — name, type (`bank`, `cash`, `wallet`, `credit_card`, `investment`, `loan`), currency, opening balance, liability flag, credit limit, archive flag, timestamps, `deleted_at`
+- `transactions` — `account_id`, type (`expense`, `income`, `transfer`, `investment`, `adjustment`), `amount_minor`, `currency`, `category_id`, `transfer_account_id` (transfers only), status, fingerprint, `occurred_on` (`YYYY-MM-DD`), note, timestamps, `deleted_at`
 - `categories` — name, emoji, color, sort order, timestamps, `deleted_at`
-- `budgets` — month key (`YYYY-MM`) primary key, limit in minor units
+- `budgets` — legacy per-month limit, still used by the current budget UI
+- `budget_limits`, `savings_goals`, `goal_contributions` — schema v2 foundations for category budgets and goals
+- `statement_templates`, `statement_imports` — import mappings and history
 - `settings` — key/value
+
+A transfer is a **single row**: money leaves `account_id` and arrives in `transfer_account_id`, so the two balances cannot drift apart. Credit-card and loan balances are stored signed (money owed is negative), making net worth a plain sum.
 
 **Rules that keep the app correct and sync-ready:**
 
 1. Money is always stored as integer minor units. Never use floats.
-2. Expense dates are local calendar strings, not timestamps — no timezone drift at month boundaries.
+2. Calendar dates are local `YYYY-MM-DD` strings, not timestamps — no timezone drift at month boundaries.
 3. All IDs are client-generated UUIDs (no autoincrement), so rows can be created offline and merged later.
 4. Deletes are soft. Reads filter `deleted_at IS NULL`.
-5. Screens never write SQL directly — they call repositories in `src/features/*`.
-6. Every syncable table has `created_at` / `updated_at` (epoch ms).
+5. Each account has exactly one currency; transactions inherit it and are never converted.
+6. Screens never write SQL directly — they call repositories in `src/features/*`.
+7. Every syncable table has `created_at` / `updated_at` (epoch ms).
 
 ## Migrations
 
@@ -181,7 +199,12 @@ The `.sql` import pipeline requires both `babel.config.js` (`babel-plugin-inline
 - [x] **M4** Insights charts (category donut, daily trend, month-over-month)
 - [x] **M5** Monthly budgets + progress
 - [x] **M6** CSV export, daily reminder, settings
-- [ ] **M7** App icon, EAS Build (APK/AAB), Play Console release
+- [x] **M7** PDF statement import, text extraction, visual column mapper, saved templates
+- [x] **M8** Accounts, income, transfers, net worth, five-tab finance layout, statement import history groundwork
+- [ ] **M9** Per-account import templates, import history screen, reconciliation and duplicate review
+- [ ] **M10** Category budgets, savings goals, emergency fund, budget alerts
+- [ ] **M11** Account/category analytics, income-vs-expense trends, richer dashboard
+- [ ] **M12** App icon, EAS Build (APK/AAB), Play Console release
 
 ## Known next steps
 

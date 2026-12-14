@@ -36,6 +36,21 @@ describe('parseAmountToMinor', () => {
   ] as const)('rejects %p with %p', (input, error) => {
     expect(parseAmountToMinor(input)).toEqual({ ok: false, error });
   });
+
+  it('accepts zero when allowZero is set', () => {
+    expect(parseAmountToMinor('0', { allowZero: true })).toEqual({
+      ok: true,
+      amountMinor: 0,
+    });
+    expect(parseAmountToMinor('0.00', { allowZero: true })).toEqual({
+      ok: true,
+      amountMinor: 0,
+    });
+  });
+
+  it('still rejects zero by default', () => {
+    expect(parseAmountToMinor('0')).toEqual({ ok: false, error: 'zero' });
+  });
 });
 
 describe('formatMoneyMinor', () => {

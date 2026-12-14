@@ -8,7 +8,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { formatReminderTime } from '@/features/reminders/reminder';
 import { useReminderSettings } from '@/features/reminders/useReminderSettings';
@@ -27,13 +26,11 @@ export default function SettingsScreen() {
   const reminder = useReminderSettings();
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Settings</Text>
-
-        <Text style={styles.sectionLabel}>Preferences</Text>
+    <ScrollView
+      style={styles.safeArea}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}>
+      <Text style={styles.sectionLabel}>Preferences</Text>
         <View style={styles.card}>
           <Pressable
             accessibilityRole="button"
@@ -244,7 +241,6 @@ export default function SettingsScreen() {
           migration.
         </Text>
       </ScrollView>
-    </SafeAreaView>
   );
 }
 
@@ -256,13 +252,6 @@ const styles = StyleSheet.create({
   content: {
     padding: spacing.lg,
     paddingBottom: spacing.xxl,
-  },
-  title: {
-    marginTop: spacing.md,
-    fontSize: typography.title,
-    fontWeight: '800',
-    color: colors.text,
-    letterSpacing: -0.5,
   },
   sectionLabel: {
     marginTop: spacing.xl,

@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 
 import { categoriesQuery } from '@/features/categories/repository';
+import { accountsQuery } from '@/features/accounts/repository';
 import { useCurrency } from '@/features/settings/useCurrency';
 import { ColumnMapper } from '@/features/statements/components/ColumnMapper';
 import {
@@ -41,6 +42,7 @@ import type {
   ParsedStatement,
 } from '@/features/statements/types';
 import { formatDayLabel, formatMonthLabel } from '@/lib/dates';
+import { isCurrencyCode } from '@/lib/constants';
 import { formatMoneyMinor } from '@/lib/money';
 import { colors, radius, spacing, typography } from '@/ui/theme';
 
@@ -48,6 +50,18 @@ export default function ImportStatementScreen() {
   const defaultCurrency = useCurrency();
   const { data: categoryData } = useLiveQuery(categoriesQuery());
   const existingCategories = useMemo(() => categoryData ?? [], [categoryData]);
+  const { data: accountData } = useLiveQuery(accountsQuery());
+  const accountRows = useMemo(() => accountData ?? [], [accountData]);
+
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const activeAccount =
+    accountRows.find((account) => account.id === accountId) ??
+    accountRows[0] ??
+    null;
+  const preferredCurrency = activeAccount?.currency ?? defaultCurrency;
+  const importCurrency = isCurrencyCode(preferredCurrency)
+    ? preferredCurrency
+    : defaultCurrency;
 
   const [fileName, setFileName] = useState<string | null>(null);
   const [parsed, setParsed] = useState<ParsedStatement | null>(null);
@@ -125,7 +139,7 @@ export default function ImportStatementScreen() {
         pdfPreparation.clusters,
         columnMapping,
         existingCategories,
-        defaultCurrency,
+        importCurrency,
         parsed?.pdfDiagnostics,
       );
       setParsed(statement);
@@ -191,7 +205,7 @@ export default function ImportStatementScreen() {
         const prep = await preparePdfImport(
           content.bytes,
           existingCategories,
-          defaultCurrency,
+          importCurrency,
           { templates },
         );
         statement = prep.statement;
@@ -214,7 +228,7 @@ export default function ImportStatementScreen() {
             ...content,
           },
           existingCategories,
-          defaultCurrency,
+          importCurrency,
         );
       }
 
@@ -281,6 +295,10 @@ export default function ImportStatementScreen() {
 
   const handleImport = async () => {
     if (!parsed || selectedExpenses.length === 0 || importing) return;
+    if (!activeAccount) {
+      setError('Choose an account before importing.');
+      return;
+    }
     setImporting(true);
     setError(null);
 
@@ -288,6 +306,14 @@ export default function ImportStatementScreen() {
       const result = await importStatementExpenses(
         expenses,
         parsed.newCategories,
+        {
+          accountId: activeAccount.id,
+          fileName: fileName ?? 'statement',
+          format: parsed.format,
+          rowCount: expenses.length,
+          parserSkippedRows: parsed.skippedRows,
+          diagnostics: parsed.pdfDiagnostics,
+        },
       );
       const catPart =
         result.createdCategoriesCount > 0
@@ -295,11 +321,17 @@ export default function ImportStatementScreen() {
               result.createdCategoriesCount === 1 ? 'category' : 'categories'
             }`
           : '';
+      const duplicatePart =
+        result.duplicateCount > 0
+          ? ` ${result.duplicateCount} ${
+              result.duplicateCount === 1 ? 'duplicate was' : 'duplicates were'
+            } skipped.`
+          : '';
       Alert.alert(
-        'Statement imported',
+        result.importedCount > 0 ? 'Statement imported' : 'No new entries',
         `Added ${result.importedCount} ${
           result.importedCount === 1 ? 'expense' : 'expenses'
-        }${catPart}.`,
+        } to ${activeAccount.name}${catPart}.${duplicatePart}`,
         [{ text: 'Done', onPress: () => router.back() }],
       );
     } catch (reason: unknown) {
@@ -346,6 +378,59 @@ export default function ImportStatementScreen() {
                 Supports PDF, Excel (.xlsx, .xls), and CSV
               </Text>
             </Pressable>
+
+            <View style={styles.accountPicker}>
+              <Text style={styles.accountPickerLabel}>Import into</Text>
+              {accountRows.length === 0 ? (
+                <Text style={styles.accountPickerHint}>
+                  Create an account before importing a statement.
+                </Text>
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.accountChips}>
+                  {accountRows.map((account) => {
+                    const selected = activeAccount?.id === account.id;
+                    return (
+                      <Pressable
+                        key={account.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => setAccountId(account.id)}
+                        style={[
+                          styles.accountChip,
+                          {
+                            borderColor: selected
+                              ? account.color
+                              : colors.border,
+                            backgroundColor: selected
+                              ? `${account.color}14`
+                              : colors.surface,
+                          },
+                        ]}>
+                        <Text style={styles.accountChipEmoji}>
+                          {account.icon}
+                        </Text>
+                        <View>
+                          <Text
+                            style={[
+                              styles.accountChipName,
+                              selected && { color: account.color },
+                            ]}
+                            numberOfLines={1}>
+                            {account.name}
+                          </Text>
+                          <Text style={styles.accountChipCurrency}>
+                            {account.currency}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
+            </View>
 
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
@@ -630,6 +715,52 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     textAlign: 'center',
   },
+  accountPicker: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  accountPickerLabel: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  accountPickerHint: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
+  },
+  accountChips: {
+    gap: spacing.sm,
+    paddingRight: spacing.lg,
+  },
+  accountChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1.5,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    maxWidth: 200,
+  },
+  accountChipEmoji: {
+    fontSize: 18,
+  },
+  accountChipName: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  accountChipCurrency: {
+    fontSize: 10,
+    color: colors.textMuted,
+    letterSpacing: 0.4,
+  },
   errorText: {
     color: colors.danger,
     fontSize: typography.caption,
@@ -864,3 +995,4 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
 });
+

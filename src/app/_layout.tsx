@@ -88,7 +88,7 @@ export default function RootLayout() {
           options={{
             presentation: 'modal',
             headerShown: true,
-            title: 'Add expense',
+            title: 'Add entry',
             headerTintColor: colors.text,
             headerStyle: { backgroundColor: colors.surface },
             headerShadowVisible: false,
@@ -99,7 +99,28 @@ export default function RootLayout() {
           options={{
             presentation: 'modal',
             headerShown: true,
-            title: 'Edit expense',
+            title: 'Edit entry',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="account-form"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Account',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="settings"
+          options={{
+            headerShown: true,
+            title: 'Settings',
             headerTintColor: colors.text,
             headerStyle: { backgroundColor: colors.surface },
             headerShadowVisible: false,

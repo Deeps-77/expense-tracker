@@ -26,8 +26,14 @@ export const AMOUNT_ERROR_MESSAGES: Record<AmountParseError, string> = {
  * Accepts "12.34" and "12,34" (decimal dot or comma) and ".5" shorthand.
  * Grouping separators ("1,234.56") are intentionally not supported — the
  * numeric keyboard does not produce them.
+ *
+ * `options.allowZero` is for fields where zero is meaningful, such as an
+ * account opening balance.
  */
-export function parseAmountToMinor(rawInput: string): ParseAmountResult {
+export function parseAmountToMinor(
+  rawInput: string,
+  options: { allowZero?: boolean } = {},
+): ParseAmountResult {
   let input = rawInput.trim().replace(/\s+/g, '');
   if (!input) {
     return { ok: false, error: 'empty' };
@@ -49,7 +55,7 @@ export function parseAmountToMinor(rawInput: string): ParseAmountResult {
   if (!Number.isSafeInteger(amountMinor)) {
     return { ok: false, error: 'invalid' };
   }
-  if (amountMinor <= 0) {
+  if (amountMinor === 0 && !options.allowZero) {
     return { ok: false, error: 'zero' };
   }
   if (amountMinor > MAX_AMOUNT_MINOR) {
