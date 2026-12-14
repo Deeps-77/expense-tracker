@@ -213,6 +213,17 @@ export default function RootLayout() {
             headerShadowVisible: false,
           }}
         />
+        <Stack.Screen
+          name="goal-form"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Savings goal',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
       </Stack>
     </>
   );

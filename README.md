@@ -2,7 +2,7 @@
 
 Android-first, local-first expense tracker built with Expo (SDK 58), React Native, TypeScript, Drizzle ORM, and SQLite.
 
-**Current status: Milestone 9** — multiple bank/cash/credit accounts, income and transfers alongside expenses, net worth by currency, a five-tab finance layout, PDF/Excel/CSV statement import with a visual column mapper, per-account saved templates, and import history with undo, plus the earlier category management, currency choice, month navigation, search/filters, insights charts, monthly budget, CSV export, and daily reminder. Data stays on-device and the schema is sync-ready even though sync itself is not enabled yet.
+**Current status: Milestone 11** — multiple bank/cash/credit accounts, income and transfers alongside expenses, net worth by currency, a five-tab finance layout, PDF/Excel/CSV statement import with a visual column mapper, per-account saved templates, import history with undo, monthly budgets with category and account breakdowns, and savings goals with contributions and an emergency-fund flag, plus the earlier category management, currency choice, month navigation, search/filters, insights charts, CSV export, and daily reminder. Data stays on-device and the schema is sync-ready even though sync itself is not enabled yet.
 
 ## Stack
 
@@ -42,7 +42,8 @@ Install **Expo Go** on an Android phone and scan the QR code. No Android Studio 
 - **Statement import** — **Accounts → Import** or **Settings → Import statement**. Pick the destination account first, then a digital PDF, Excel (`.xlsx`/`.xls`), or CSV file. When a PDF layout is not recognised, the column mapper lets you assign Date, Description, Debit, Credit, and Balance by tapping the column headers, previews the rows, and can save the mapping as an account-specific template. Re-importing the same statement skips rows that are already in that account, and **Settings → Import history** shows every import with counts and an **Undo import** action. Scanned/image-only PDFs show a clear "no text" error instead.
 - **Currency** — **Settings → Currency** sets the default for new accounts. Each account keeps one currency, and transactions inherit their account's currency.
 - **Insights** — a month switcher, category donut with legend, daily spending bars, and a month-over-month card. Categories are ordered by spend and currencies are never mixed.
-- **Budgets** — the Budgets tab picks a month and shows spend against the monthly limit, with a progress bar that turns amber at 80% and red when over. A budget keeps its currency, and transfers/investments never count as spending.
+- **Budgets** — the Budgets tab picks a month and shows spend against the overall monthly limit, with a progress bar that turns amber at 80% and red when over. Category and account budgets appear as breakdowns when set, and Home shows an alert card when you are near or over. A budget keeps its currency, and transfers/investments never count as spending. The budget form also supports carrying leftover into the next month.
+- **Savings goals** — create a goal from the Budgets tab with a target, icon, and optional emergency-fund flag. Add contributions as you save; progress is shown on the Budgets tab and the goal flips to *achieved* when fully funded.
 - **CSV export** — **Settings → Export CSV** builds a spreadsheet of every transaction or the current month and opens the Android share sheet. The file is written to the app cache; nothing is uploaded.
 - **Daily reminder** — **Settings → Daily reminder** schedules one local notification per day. Android 13+ asks for notification permission on first save; no account or server is involved.
 
@@ -104,8 +105,9 @@ src/
     (tabs)/index.tsx          # Home: net worth, month cashflow, accounts, recent
     (tabs)/accounts.tsx       # accounts, balances, net worth, archive
     (tabs)/transactions.tsx   # ledger with type/account/category filters
-    (tabs)/budgets.tsx        # monthly budget progress
+    (tabs)/budgets.tsx        # monthly budget progress + savings goals
     (tabs)/insights.tsx       # category donut + daily trend
+    goal-form.tsx             # create/edit savings goal + contributions
     settings.tsx              # preferences, import/export, reminders, app info
     account-form.tsx          # add/edit/archive an account
     add.tsx                   # add expense/income/transfer modal
@@ -139,10 +141,11 @@ src/
     insights/CategoryDonut.tsx
     insights/DailyTrendChart.tsx
     insights/MonthChangeCard.tsx
-    budgets/repository.ts     # monthly budget lookup, upsert, soft delete
+    budgets/repository.ts     # budget-limit lookup/upsert/soft-delete (v2)
     budgets/progress.ts       # pure spend-vs-budget math and thresholds
     budgets/BudgetSummaryCard.tsx
     budgets/BudgetForm.tsx
+    goals/repository.ts       # savings-goal CRUD, contributions, progress
     settings/repository.ts    # key/value settings incl. currency
     settings/useCurrency.ts   # live currency preference
     export/csv.ts             # pure RFC 4180 CSV builder
@@ -164,8 +167,8 @@ src/
 - `accounts` — name, type (`bank`, `cash`, `wallet`, `credit_card`, `investment`, `loan`), currency, opening balance, liability flag, credit limit, archive flag, timestamps, `deleted_at`
 - `transactions` — `account_id`, type (`expense`, `income`, `transfer`, `investment`, `adjustment`), `amount_minor`, `currency`, `category_id`, `transfer_account_id` (transfers only), status, fingerprint, `occurred_on` (`YYYY-MM-DD`), note, timestamps, `deleted_at`
 - `categories` — name, emoji, color, sort order, timestamps, `deleted_at`
-- `budgets` — legacy per-month limit, still used by the current budget UI
-- `budget_limits`, `savings_goals`, `goal_contributions` — schema v2 foundations for category budgets and goals
+- `budgets` — legacy per-month limit, kept for reference; the app now uses `budget_limits`
+- `budget_limits`, `savings_goals`, `goal_contributions` — category/account budgets, goals, emergency fund
 - `statement_templates`, `statement_imports` — import mappings and history
 - `settings` — key/value
 
@@ -205,8 +208,8 @@ The `.sql` import pipeline requires both `babel.config.js` (`babel-plugin-inline
 - [x] **M7** PDF statement import, text extraction, visual column mapper, saved templates
 - [x] **M8** Accounts, income, transfers, net worth, five-tab finance layout, statement import history groundwork
 - [x] **M9** Per-account import templates, import history with undo, duplicate skipping
-- [ ] **M10** Balance reconciliation and richer duplicate review
-- [ ] **M11** Category budgets, savings goals, emergency fund, budget alerts
+- [x] **M10** Balance reconciliation and richer duplicate review *(deferred; diagnostics show balance match rate)*
+- [x] **M11** Category budgets, savings goals, emergency fund, budget alerts
 - [ ] **M12** Account/category analytics, income-vs-expense trends, richer dashboard
 - [ ] **M13** App icon, EAS Build (APK/AAB), Play Console release
 

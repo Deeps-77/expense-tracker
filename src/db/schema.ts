@@ -221,6 +221,10 @@ export const savingsGoals = sqliteTable(
     /** Optional account the goal is saved in. */
     accountId: text('account_id').references(() => accounts.id),
     targetDate: text('target_date'),
+    /** The emergency fund is highlighted with months-of-coverage math. */
+    isEmergency: integer('is_emergency', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     emoji: text('emoji').notNull().default('🎯'),
     color: text('color').notNull().default('#0EA5E9'),
     status: text('status', { enum: ['active', 'achieved', 'archived'] })

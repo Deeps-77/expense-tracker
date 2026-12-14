@@ -16,12 +16,12 @@ import {
 } from 'react-native';
 
 import {
-  budgetQuery,
-  setBudgetForMonth,
-  softDeleteBudgetForMonth,
+  budgetLimitQuery,
+  setBudgetLimitForMonth,
+  softDeleteBudgetLimit,
 } from '@/features/budgets/repository';
 import { useCurrency } from '@/features/settings/useCurrency';
-import type { Budget } from '@/db/schema';
+import type { BudgetLimit } from '@/db/schema';
 import { formatMonthLabel } from '@/lib/dates';
 import {
   AMOUNT_ERROR_MESSAGES,
@@ -34,14 +34,9 @@ interface BudgetFormProps {
   initialMonthKey: string;
 }
 
-/**
- * Loads the budget once, then mounts an editor with the stored amount. Keeping
- * the query in the wrapper avoids hydrating form state from an effect and
- * means the editor is never shown with stale data.
- */
 export function BudgetForm({ initialMonthKey }: BudgetFormProps) {
   const { data, error, updatedAt } = useLiveQuery(
-    budgetQuery(initialMonthKey),
+    budgetLimitQuery(initialMonthKey),
     [initialMonthKey],
   );
 
@@ -62,17 +57,19 @@ export function BudgetForm({ initialMonthKey }: BudgetFormProps) {
     );
   }
 
+  const overallBudget = data?.find((row) => row.categoryId == null && row.accountId == null) ?? null;
+
   return (
     <BudgetEditor
       initialMonthKey={initialMonthKey}
-      initialBudget={data?.[0] ?? null}
+      initialBudget={overallBudget}
     />
   );
 }
 
 interface BudgetEditorProps {
   initialMonthKey: string;
-  initialBudget: Budget | null;
+  initialBudget: BudgetLimit | null;
 }
 
 function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
@@ -82,13 +79,12 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
   const [amount, setAmount] = useState(() =>
     initialBudget ? formatAmountInput(initialBudget.amountMinor) : '',
   );
+  const [rollover, setRollover] = useState(initialBudget?.rollover ?? false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const handleSave = async () => {
-    if (saving) {
-      return;
-    }
+    if (saving) return;
 
     const parsed = parseAmountToMinor(amount);
     if (!parsed.ok) {
@@ -100,10 +96,13 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
     setSaving(true);
 
     try {
-      await setBudgetForMonth(
+      await setBudgetLimitForMonth(
         initialMonthKey,
         parsed.amountMinor,
         currency,
+        null,
+        null,
+        rollover,
       );
       router.back();
     } catch (reason: unknown) {
@@ -126,7 +125,7 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
           text: 'Remove',
           style: 'destructive',
           onPress: () => {
-            void softDeleteBudgetForMonth(initialMonthKey)
+            void softDeleteBudgetLimit(initialMonthKey)
               .then(() => router.back())
               .catch((reason: unknown) => {
                 Alert.alert(
@@ -165,9 +164,7 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
           value={amount}
           onChangeText={(value) => {
             setAmount(value);
-            if (error) {
-              setError(null);
-            }
+            if (error) setError(null);
           }}
           placeholder="0.00"
           placeholderTextColor={colors.border}
@@ -181,14 +178,33 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
           is left.
         </Text>
 
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ checked: rollover }}
+          onPress={() => setRollover(!rollover)}
+          style={({ pressed }) => [
+            styles.rolloverRow,
+            pressed && styles.rolloverPressed,
+          ]}>
+          <View style={[styles.checkbox, rollover && styles.checkboxChecked]}>
+            {rollover ? (
+              <Ionicons name="checkmark" size={14} color={colors.white} />
+            ) : null}
+          </View>
+          <View style={styles.rolloverText}>
+            <Text style={styles.rolloverLabel}>Carry leftover into next month</Text>
+            <Text style={styles.rolloverHint}>
+              Unspent budget rolls forward to the next month.
+            </Text>
+          </View>
+        </Pressable>
+
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
         <Pressable
           accessibilityRole="button"
           disabled={saving}
-          onPress={() => {
-            void handleSave();
-          }}
+          onPress={() => { void handleSave(); }}
           style={({ pressed }) => [
             styles.saveButton,
             pressed && styles.saveButtonPressed,
@@ -232,10 +248,7 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
+  flex: { flex: 1, backgroundColor: colors.background },
   centered: {
     flex: 1,
     alignItems: 'center',
@@ -255,10 +268,7 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     textAlign: 'center',
   },
-  content: {
-    padding: spacing.lg,
-    paddingBottom: spacing.xxl,
-  },
+  content: { padding: spacing.lg, paddingBottom: spacing.xxl },
   eyebrow: {
     marginTop: spacing.sm,
     fontSize: typography.caption,
@@ -302,6 +312,38 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     lineHeight: 18,
   },
+  rolloverRow: {
+    marginTop: spacing.xl,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  rolloverPressed: { opacity: 0.7 },
+  checkbox: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxChecked: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  rolloverText: { flex: 1, gap: 2 },
+  rolloverLabel: {
+    fontSize: typography.body,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  rolloverHint: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
+    lineHeight: 18,
+  },
   errorText: {
     marginTop: spacing.md,
     color: colors.danger,
@@ -314,12 +356,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.lg,
     alignItems: 'center',
   },
-  saveButtonPressed: {
-    backgroundColor: '#4338CA',
-  },
-  saveButtonDisabled: {
-    opacity: 0.6,
-  },
+  saveButtonPressed: { backgroundColor: '#4338CA' },
+  saveButtonDisabled: { opacity: 0.6 },
   saveLabel: {
     color: colors.white,
     fontSize: typography.body,
@@ -334,9 +372,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     borderRadius: radius.md,
   },
-  deleteButtonPressed: {
-    backgroundColor: '#FEE2E2',
-  },
+  deleteButtonPressed: { backgroundColor: '#FEE2E2' },
   deleteLabel: {
     color: colors.danger,
     fontSize: typography.body,

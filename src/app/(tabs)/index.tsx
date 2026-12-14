@@ -17,6 +17,8 @@ import {
   accountTypeOption,
 } from '@/features/accounts/repository';
 import { netWorthByCurrency } from '@/features/accounts/balances';
+import { budgetLimitQuery } from '@/features/budgets/repository';
+import { computeBudgetProgress } from '@/features/budgets/progress';
 import { useCurrency } from '@/features/settings/useCurrency';
 import {
   monthCashflowQuery,
@@ -84,7 +86,26 @@ export default function HomeScreen() {
   const { data: recentData } = useLiveQuery(recentTransactionsQuery(5));
   const recent = useMemo(() => recentData ?? [], [recentData]);
 
+  const { data: budgetData } = useLiveQuery(budgetLimitQuery(monthKey), [monthKey]);
   const primaryCurrency = totals[0]?.currency ?? preferredCurrency;
+  const overallBudgetRow = budgetData?.find(
+    (row) => row.accountId == null && row.categoryId == null,
+  ) ?? null;
+  const budgetProgress = overallBudgetRow
+    ? computeBudgetProgress(
+        cashflow.find((c) => c.currency === overallBudgetRow.currency)?.expenseMinor ?? 0,
+        overallBudgetRow.amountMinor,
+      )
+    : null;
+  const budgetAlert =
+    budgetProgress && budgetProgress.status !== 'safe' && overallBudgetRow
+      ? {
+          status: budgetProgress.status,
+          currency: overallBudgetRow.currency,
+          remainingMinor: budgetProgress.remainingMinor,
+          percent: Math.round(budgetProgress.ratio * 100),
+        }
+      : null;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -225,6 +246,43 @@ export default function HomeScreen() {
                 ))
               )}
             </View>
+
+            {budgetAlert ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  budgetAlert.status === 'over'
+                    ? `Over budget by ${formatMoneyMinor(-budgetAlert.remainingMinor, budgetAlert.currency)}. Tap to view budgets.`
+                    : `Budget ${budgetAlert.percent}% used. Tap to view budgets.`
+                }
+                onPress={() => router.push('/budgets')}
+                style={({ pressed }) => [
+                  styles.budgetAlertCard,
+                  budgetAlert.status === 'over'
+                    ? styles.budgetAlertOver
+                    : styles.budgetAlertWarning,
+                  pressed && styles.accountCardPressed,
+                ]}>
+                <Ionicons
+                  name={budgetAlert.status === 'over' ? 'warning' : 'alert-circle-outline'}
+                  size={20}
+                  color={budgetAlert.status === 'over' ? colors.danger : colors.warning}
+                />
+                <View style={styles.budgetAlertBody}>
+                  <Text style={styles.budgetAlertTitle}>
+                    {budgetAlert.status === 'over'
+                      ? 'Over budget this month'
+                      : `Budget ${budgetAlert.percent}% used`}
+                  </Text>
+                  <Text style={styles.budgetAlertDetail}>
+                    {budgetAlert.status === 'over'
+                      ? `${formatMoneyMinor(-budgetAlert.remainingMinor, budgetAlert.currency)} over the limit`
+                      : `${formatMoneyMinor(budgetAlert.remainingMinor, budgetAlert.currency)} left before the limit`}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+              </Pressable>
+            ) : null}
 
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Accounts</Text>
@@ -624,6 +682,35 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  budgetAlertCard: {
+    marginTop: spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+  },
+  budgetAlertOver: {
+    borderColor: colors.danger,
+  },
+  budgetAlertWarning: {
+    borderColor: colors.warning,
+  },
+  budgetAlertBody: {
+    flex: 1,
+    gap: 2,
+  },
+  budgetAlertTitle: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  budgetAlertDetail: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
   },
   sectionTitle: {
     fontSize: typography.caption,

@@ -13,7 +13,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BudgetSummaryCard } from '@/features/budgets/BudgetSummaryCard';
-import { budgetQuery } from '@/features/budgets/repository';
+import { budgetLimitQuery } from '@/features/budgets/repository';
+import { goalsQuery } from '@/features/goals/repository';
 import { useCurrency } from '@/features/settings/useCurrency';
 import { transactionsQuery } from '@/features/transactions/repository';
 import {
@@ -29,17 +30,27 @@ export default function BudgetsScreen() {
   const [monthKey, setMonthKey] = useState(() => currentMonthKey());
 
   const { data: budgetData, error: budgetError } = useLiveQuery(
-    budgetQuery(monthKey),
+    budgetLimitQuery(monthKey),
     [monthKey],
   );
-  const budgetRow = budgetData?.[0];
-  const budget = budgetRow?.month === monthKey ? budgetRow : null;
+
+  const overallBudget = budgetData?.find(
+    (row) => row.accountId == null && row.categoryId == null,
+  ) ?? null;
+  const categoryBudgets = budgetData?.filter(
+    (row) => row.categoryId != null,
+  ) ?? [];
+  const accountBudgets = budgetData?.filter(
+    (row) => row.accountId != null && row.categoryId == null,
+  ) ?? [];
 
   const { data, error } = useLiveQuery(
     transactionsQuery({ monthKey, types: ['expense'] }),
     [monthKey],
   );
   const rows = useMemo(() => data ?? [], [data]);
+
+  const { data: goalData } = useLiveQuery(goalsQuery());
 
   const totals = useMemo(() => {
     const byCurrency = new Map<string, number>();
@@ -54,7 +65,25 @@ export default function BudgetsScreen() {
       .map(([currency, amountMinor]) => ({ currency, amountMinor }));
   }, [rows]);
 
-  const budgetCurrency = budget?.currency ?? preferredCurrency;
+  const byCategory = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      if (!row.categoryId) continue;
+      map.set(row.categoryId, (map.get(row.categoryId) ?? 0) + row.amountMinor);
+    }
+    return map;
+  }, [rows]);
+
+  const byAccount = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      if (!row.accountId) continue;
+      map.set(row.accountId, (map.get(row.accountId) ?? 0) + row.amountMinor);
+    }
+    return map;
+  }, [rows]);
+
+  const budgetCurrency = overallBudget?.currency ?? preferredCurrency;
   const budgetSpentMinor =
     totals.find((total) => total.currency === budgetCurrency)?.amountMinor ?? 0;
   const hasOtherCurrencies = totals.some(
@@ -123,10 +152,10 @@ export default function BudgetsScreen() {
         ) : (
           <>
             <BudgetSummaryCard
-              budgetMinor={budget?.amountMinor ?? null}
+              budgetMinor={overallBudget?.amountMinor ?? null}
               spentMinor={budgetSpentMinor}
               currency={budgetCurrency}
-              otherCurrencies={budget != null && hasOtherCurrencies}
+              otherCurrencies={overallBudget != null && hasOtherCurrencies}
               onPress={() =>
                 router.push({
                   pathname: '/budget',
@@ -134,6 +163,38 @@ export default function BudgetsScreen() {
                 })
               }
             />
+
+            {categoryBudgets.length > 0 ? (
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>Category budgets</Text>
+                {categoryBudgets.map((b) => (
+                  <View key={b.id} style={styles.budgetRow}>
+                    <Text style={styles.budgetRowLabel}>{b.categoryId ?? 'Category'}</Text>
+                    <Text style={styles.budgetRowAmount}>
+                      {formatMoneyMinor(byCategory.get(b.categoryId ?? '') ?? 0, b.currency)}
+                      {' / '}
+                      {formatMoneyMinor(b.amountMinor, b.currency)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            {accountBudgets.length > 0 ? (
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>Account budgets</Text>
+                {accountBudgets.map((b) => (
+                  <View key={b.id} style={styles.budgetRow}>
+                    <Text style={styles.budgetRowLabel}>{b.accountId ?? 'Account'}</Text>
+                    <Text style={styles.budgetRowAmount}>
+                      {formatMoneyMinor(byAccount.get(b.accountId ?? '') ?? 0, b.currency)}
+                      {' / '}
+                      {formatMoneyMinor(b.amountMinor, b.currency)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
 
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Spending by currency</Text>
@@ -158,7 +219,7 @@ export default function BudgetsScreen() {
               )}
             </View>
 
-            {budget ? (
+            {overallBudget ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={() =>
@@ -179,6 +240,54 @@ export default function BudgetsScreen() {
                 <Text style={styles.secondaryLabel}>Edit budget</Text>
               </Pressable>
             ) : null}
+
+            <Text style={styles.sectionTitle}>Savings goals</Text>
+            {goalData && goalData.length > 0 ? (
+              <View style={styles.card}>
+                {goalData.map((goal) => (
+                  <Pressable
+                    key={goal.id}
+                    accessibilityRole="button"
+                    onPress={() =>
+                      router.push({
+                        pathname: '/goal-form',
+                        params: { id: goal.id },
+                      })
+                    }
+                    style={({ pressed }) => [
+                      styles.goalRow,
+                      pressed && styles.goalRowPressed,
+                    ]}>
+                    <Text style={styles.goalEmoji}>{goal.emoji}</Text>
+                    <View style={styles.goalBody}>
+                      <Text style={styles.goalName}>{goal.name}</Text>
+                      <Text style={styles.goalMeta}>
+                        {formatMoneyMinor(goal.savedMinor, goal.currency)} saved
+                        {' of '}
+                        {formatMoneyMinor(goal.targetMinor, goal.currency)}
+                      </Text>
+                    </View>
+                    <Text style={styles.goalPercent}>
+                      {goal.targetMinor > 0
+                        ? Math.round((goal.savedMinor / goal.targetMinor) * 100)
+                        : 0}
+                      %
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push('/goal-form')}
+                style={({ pressed }) => [
+                  styles.addGoalButton,
+                  pressed && styles.addGoalPressed,
+                ]}>
+                <Ionicons name="add-circle-outline" size={20} color={colors.primary} />
+                <Text style={styles.addGoalLabel}>Create a savings goal</Text>
+              </Pressable>
+            )}
 
             <Text style={styles.footnote}>
               Only expenses in the budget currency count toward the limit.
@@ -286,6 +395,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
+  budgetRow: {
+    marginTop: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  budgetRowLabel: {
+    fontSize: typography.body,
+    color: colors.textMuted,
+  },
+  budgetRowAmount: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
+  },
   currencyBadge: {
     backgroundColor: colors.surfaceMuted,
     borderRadius: radius.pill,
@@ -325,6 +450,56 @@ const styles = StyleSheet.create({
   secondaryLabel: {
     fontSize: typography.body,
     fontWeight: '700',
+    color: colors.primary,
+  },
+  sectionTitle: {
+    marginTop: spacing.xl,
+    marginBottom: spacing.sm,
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  goalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  goalRowPressed: { opacity: 0.7 },
+  goalEmoji: { fontSize: 22 },
+  goalBody: { flex: 1, gap: 1 },
+  goalName: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  goalMeta: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
+  },
+  goalPercent: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  addGoalButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    paddingVertical: spacing.md,
+    borderRadius: radius.lg,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.primaryMuted,
+    backgroundColor: colors.primarySoft,
+  },
+  addGoalPressed: { opacity: 0.7 },
+  addGoalLabel: {
+    fontSize: typography.body,
+    fontWeight: '600',
     color: colors.primary,
   },
   footnote: {

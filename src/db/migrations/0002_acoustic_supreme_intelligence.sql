@@ -1,0 +1,1 @@
+ALTER TABLE `savings_goals` ADD `is_emergency` integer DEFAULT false NOT NULL;
