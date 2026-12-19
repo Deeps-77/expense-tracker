@@ -369,9 +369,14 @@ export function accountsForTrendQuery() {
   return db
     .select({
       id: accounts.id,
+      name: accounts.name,
+      icon: accounts.icon,
       currency: accounts.currency,
+      isLiability: accounts.isLiability,
+      archived: accounts.archived,
       openingBalanceMinor: accounts.openingBalanceMinor,
     })
     .from(accounts)
-    .where(isNull(accounts.deletedAt));
+    .where(isNull(accounts.deletedAt))
+    .orderBy(asc(accounts.sortOrder), asc(accounts.name));
 }

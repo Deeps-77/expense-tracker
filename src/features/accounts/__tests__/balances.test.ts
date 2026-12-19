@@ -1,4 +1,5 @@
 import {
+  accountMonthlySummaries,
   netWorthByCurrency,
   netWorthForCurrency,
   netWorthTrend,
@@ -102,5 +103,72 @@ describe('netWorthTrend', () => {
     expect(
       points.find((point) => point.currency === 'INR')?.netMinor,
     ).toBe(80_000);
+  });
+});
+
+describe('accountMonthlySummaries', () => {
+  it('computes income, expense, and end-of-month balance per account without summing by currency', () => {
+    const accounts = [
+      {
+        id: 'acc_canara',
+        name: 'Canara',
+        icon: '🏦',
+        currency: 'INR',
+        isLiability: false,
+        archived: false,
+        openingBalanceMinor: 3_091_000,
+      },
+      {
+        id: 'acc_cash',
+        name: 'Cash',
+        icon: '💵',
+        currency: 'INR',
+        isLiability: false,
+        archived: false,
+        openingBalanceMinor: 50_000,
+      },
+    ];
+
+    const summaries = accountMonthlySummaries(
+      accounts,
+      [
+        {
+          accountId: 'acc_canara',
+          transferAccountId: null,
+          type: 'income',
+          amountMinor: 39_584_900,
+          occurredOn: '2026-12-02',
+        },
+        {
+          accountId: 'acc_canara',
+          transferAccountId: null,
+          type: 'expense',
+          amountMinor: 42_325_081,
+          occurredOn: '2026-12-10',
+        },
+        {
+          accountId: 'acc_cash',
+          transferAccountId: null,
+          type: 'expense',
+          amountMinor: 10_000,
+          occurredOn: '2026-12-12',
+        },
+      ],
+      '2026-12',
+    );
+
+    expect(summaries).toHaveLength(2);
+    expect(summaries[0]).toMatchObject({
+      accountId: 'acc_canara',
+      incomeMinor: 39_584_900,
+      expenseMinor: 42_325_081,
+      balanceMinor: 350_819,
+    });
+    expect(summaries[1]).toMatchObject({
+      accountId: 'acc_cash',
+      incomeMinor: 0,
+      expenseMinor: 10_000,
+      balanceMinor: 40_000,
+    });
   });
 });

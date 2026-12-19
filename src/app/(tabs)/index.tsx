@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { netWorthTrend } from '@/features/accounts/balances';
+import { accountMonthlySummaries } from '@/features/accounts/balances';
 import {
   accountBalancesQuery,
   accountsForTrendQuery,
@@ -21,10 +21,7 @@ import {
 import { budgetLimitQuery } from '@/features/budgets/repository';
 import { computeBudgetProgress } from '@/features/budgets/progress';
 import { MonthlyInsightsSection } from '@/features/insights/MonthlyInsightsSection';
-import {
-  monthCashflowQuery,
-  transactionsForTrendQuery,
-} from '@/features/transactions/repository';
+import { transactionsForTrendQuery } from '@/features/transactions/repository';
 import {
   currentMonthKey,
   formatMonthLabel,
@@ -33,13 +30,6 @@ import {
 } from '@/lib/dates';
 import { formatMoneyMinor } from '@/lib/money';
 import { colors, radius, spacing, typography } from '@/ui/theme';
-
-interface MonthCurrencyTotal {
-  currency: string;
-  incomeMinor: number;
-  expenseMinor: number;
-  balanceMinor: number;
-}
 
 export default function HomeScreen() {
   const thisMonth = currentMonthKey();
@@ -51,69 +41,42 @@ export default function HomeScreen() {
   );
   const activeAccounts = useMemo(() => accountData ?? [], [accountData]);
 
-  const { data: cashflowData } = useLiveQuery(monthCashflowQuery(monthKey), [
-    monthKey,
-  ]);
   const { data: trendAccountData } = useLiveQuery(accountsForTrendQuery(), []);
   const { data: trendTxData } = useLiveQuery(
     transactionsForTrendQuery(nextMonthStart(monthKey)),
     [monthKey],
   );
-  const cashflow = useMemo<MonthCurrencyTotal[]>(() => {
-    const byCurrency = new Map<
-      string,
-      { currency: string; incomeMinor: number; expenseMinor: number }
-    >();
-    for (const row of cashflowData ?? []) {
-      const entry = byCurrency.get(row.currency) ?? {
-        currency: row.currency,
-        incomeMinor: 0,
-        expenseMinor: 0,
-      };
-      if (row.type === 'income') {
-        entry.incomeMinor += row.totalMinor;
-      } else {
-        entry.expenseMinor += row.totalMinor;
-      }
-      byCurrency.set(row.currency, entry);
-    }
-
-    const balancePoints = netWorthTrend(
-      trendAccountData ?? [],
-      trendTxData ?? [],
-      [monthKey],
-    );
-    const balanceByCurrency = new Map<string, number>();
-    for (const point of balancePoints) {
-      balanceByCurrency.set(point.currency, point.netMinor);
-      if (!byCurrency.has(point.currency) && point.netMinor !== 0) {
-        byCurrency.set(point.currency, {
-          currency: point.currency,
-          incomeMinor: 0,
-          expenseMinor: 0,
-        });
-      }
-    }
-
-    return Array.from(byCurrency.values())
-      .sort((a, b) => a.currency.localeCompare(b.currency))
-      .map((entry) => ({
-        ...entry,
-        balanceMinor:
-          balanceByCurrency.get(entry.currency) ??
-          entry.incomeMinor - entry.expenseMinor,
-      }));
-  }, [cashflowData, trendAccountData, trendTxData, monthKey]);
+  const allAccountSummaries = useMemo(
+    () =>
+      accountMonthlySummaries(
+        trendAccountData ?? [],
+        trendTxData ?? [],
+        monthKey,
+      ),
+    [trendAccountData, trendTxData, monthKey],
+  );
+  const accountSummaries = useMemo(
+    () =>
+      allAccountSummaries.filter(
+        (entry) =>
+          !entry.archived ||
+          entry.incomeMinor !== 0 ||
+          entry.expenseMinor !== 0,
+      ),
+    [allAccountSummaries],
+  );
 
   const { data: budgetData } = useLiveQuery(budgetLimitQuery(monthKey), [monthKey]);
   const overallBudgetRow = budgetData?.find(
     (row) => row.accountId == null && row.categoryId == null,
   ) ?? null;
+  const overallExpenseMinor = overallBudgetRow
+    ? allAccountSummaries
+        .filter((entry) => entry.currency === overallBudgetRow.currency)
+        .reduce((sum, entry) => sum + entry.expenseMinor, 0)
+    : 0;
   const budgetProgress = overallBudgetRow
-    ? computeBudgetProgress(
-        cashflow.find((c) => c.currency === overallBudgetRow.currency)?.expenseMinor ?? 0,
-        overallBudgetRow.amountMinor,
-      )
+    ? computeBudgetProgress(overallExpenseMinor, overallBudgetRow.amountMinor)
     : null;
   const budgetAlert =
     budgetProgress && budgetProgress.status !== 'safe' && overallBudgetRow
@@ -221,18 +184,23 @@ export default function HomeScreen() {
                 </Text>
                 <Text style={styles.cardMeta}>{formatMonthLabel(monthKey)}</Text>
               </View>
-              {cashflow.length === 0 ? (
+              {accountSummaries.length === 0 ? (
                 <Text style={styles.mutedBody}>
                   {isCurrentMonth
-                    ? 'No income or expenses logged this month yet.'
-                    : `No income or expenses in ${formatMonthLabel(monthKey)}.`}
+                    ? 'No accounts added yet.'
+                    : `No account activity in ${formatMonthLabel(monthKey)}.`}
                 </Text>
               ) : (
-                cashflow.map((entry) => (
-                  <View key={entry.currency} style={styles.cashflowBlock}>
-                    <Text style={styles.cashflowCurrency}>
-                      {entry.currency}
-                    </Text>
+                accountSummaries.map((entry) => (
+                  <View key={entry.accountId} style={styles.cashflowBlock}>
+                    <View style={styles.cashflowAccountHeader}>
+                      <Text style={styles.cashflowCurrency}>
+                        {entry.icon} {entry.name}
+                      </Text>
+                      <Text style={styles.cashflowCurrencyCode}>
+                        {entry.currency}
+                      </Text>
+                    </View>
                     <View style={styles.cashflowRow}>
                       <View style={styles.cashflowItem}>
                         <Text style={styles.cashflowLabel}>Income</Text>
@@ -343,21 +311,6 @@ export default function HomeScreen() {
                     <Text style={styles.accountType} numberOfLines={1}>
                       {account.institution?.trim() || type.label}
                     </Text>
-                    <Text
-                      style={[
-                        styles.accountBalance,
-                        account.balanceMinor < 0 && styles.negativeBalance,
-                      ]}>
-                      {formatMoneyMinor(
-                        account.isLiability
-                          ? Math.abs(account.balanceMinor)
-                          : account.balanceMinor,
-                        account.currency,
-                      )}
-                    </Text>
-                    {account.isLiability ? (
-                      <Text style={styles.accountOwed}>owed</Text>
-                    ) : null}
                   </Pressable>
                 );
               })}
@@ -587,6 +540,17 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   cashflowCurrency: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  cashflowAccountHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.xs,
+  },
+  cashflowCurrencyCode: {
     fontSize: 10,
     fontWeight: '800',
     color: colors.textMuted,

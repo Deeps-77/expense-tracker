@@ -255,7 +255,7 @@ export function AccountForm({
         />
         <Text style={styles.hint}>
           {isLiability
-            ? 'Enter how much you currently owe. It is subtracted from net worth.'
+            ? 'Enter how much you currently owe. It is subtracted from your total balance.'
             : 'The balance before the transactions you are about to log.'}
         </Text>
 

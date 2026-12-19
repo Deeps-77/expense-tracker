@@ -163,11 +163,9 @@ export default function TransactionsScreen() {
     amountMinor:
       typeFilter === 'income'
         ? entry.incomeMinor
-        : typeFilter === 'expense'
-          ? entry.expenseMinor
-          : typeFilter === 'transfer'
-            ? entry.transferMinor
-            : entry.netMinor,
+        : typeFilter === 'transfer'
+          ? entry.transferMinor
+          : entry.expenseMinor,
   }));
 
   const sections = useMemo<TransactionSection[]>(() => {
@@ -242,13 +240,9 @@ export default function TransactionsScreen() {
         ? isCurrentMonth
           ? 'Transferred this month'
           : `Transferred in ${formatMonthLabel(monthKey)}`
-        : typeFilter === 'all'
-          ? isCurrentMonth
-            ? 'Net this month'
-            : `Net in ${formatMonthLabel(monthKey)}`
-          : isCurrentMonth
-            ? 'Spent this month'
-            : `Spent in ${formatMonthLabel(monthKey)}`;
+        : isCurrentMonth
+          ? 'Spent this month'
+          : `Spent in ${formatMonthLabel(monthKey)}`;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>

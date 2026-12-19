@@ -9,8 +9,6 @@ import {
   View,
 } from 'react-native';
 
-import { netWorthTrend } from '@/features/accounts/balances';
-import { accountsForTrendQuery } from '@/features/accounts/repository';
 import {
   compareMonths,
   currencyTotals,
@@ -25,19 +23,13 @@ import {
 import { CategoryDonut } from '@/features/insights/CategoryDonut';
 import { DailyTrendChart } from '@/features/insights/DailyTrendChart';
 import { MonthChangeCard } from '@/features/insights/MonthChangeCard';
-import {
-  NetWorthSparkline,
-  type NetWorthSparklinePoint,
-} from '@/features/insights/NetWorthSparkline';
 import { useCurrency } from '@/features/settings/useCurrency';
 import {
   cashflowTrendQuery,
-  transactionsForTrendQuery,
   transactionsQuery,
 } from '@/features/transactions/repository';
 import {
   formatMonthLabel,
-  nextMonthStart,
   shiftMonthKey,
 } from '@/lib/dates';
 import { formatMoneyMinor } from '@/lib/money';
@@ -115,11 +107,6 @@ export function MonthlyInsightsSection({
   }, [monthKey]);
   const trendKey = trendMonthKeys.join(',');
 
-  const { data: trendAccountData } = useLiveQuery(accountsForTrendQuery(), []);
-  const { data: trendTxData } = useLiveQuery(
-    transactionsForTrendQuery(nextMonthStart(monthKey)),
-    [monthKey],
-  );
   const { data: cashflowData } = useLiveQuery(
     cashflowTrendQuery(trendMonthKeys),
     [trendKey],
@@ -149,20 +136,6 @@ export function MonthlyInsightsSection({
       expenseMinor: byMonth.get(key)?.expenseMinor ?? 0,
     }));
   }, [cashflowData, trendMonthKeys, activeCurrency]);
-
-  const netWorthPoints = useMemo<NetWorthSparklinePoint[]>(() => {
-    const all = netWorthTrend(
-      trendAccountData ?? [],
-      trendTxData ?? [],
-      trendMonthKeys,
-    );
-    return all
-      .filter((point) => point.currency === activeCurrency)
-      .map((point) => ({
-        monthKey: point.monthKey,
-        netMinor: point.netMinor,
-      }));
-  }, [trendAccountData, trendTxData, trendMonthKeys, activeCurrency]);
 
   const accountSpend = useMemo(() => {
     const byAccount = new Map<
@@ -342,36 +315,18 @@ export function MonthlyInsightsSection({
       )}
 
       {data !== undefined ? (
-        <>
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <View>
-                <Text style={styles.cardTitle}>Cashflow trend</Text>
-                <Text style={styles.cardSubtitle}>
-                  Income vs expenses, last 6 months
-                </Text>
-              </View>
-              <Text style={styles.cardMeta}>{activeCurrency}</Text>
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <View>
+              <Text style={styles.cardTitle}>Cashflow trend</Text>
+              <Text style={styles.cardSubtitle}>
+                Income vs expenses, last 6 months
+              </Text>
             </View>
-            <CashflowTrend points={cashflowPoints} currency={activeCurrency} />
+            <Text style={styles.cardMeta}>{activeCurrency}</Text>
           </View>
-
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <View>
-                <Text style={styles.cardTitle}>Net worth</Text>
-                <Text style={styles.cardSubtitle}>
-                  Month-end total across all accounts
-                </Text>
-              </View>
-              <Text style={styles.cardMeta}>{activeCurrency}</Text>
-            </View>
-            <NetWorthSparkline
-              points={netWorthPoints}
-              currency={activeCurrency}
-            />
-          </View>
-        </>
+          <CashflowTrend points={cashflowPoints} currency={activeCurrency} />
+        </View>
       ) : null}
     </View>
   );

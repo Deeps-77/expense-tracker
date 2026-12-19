@@ -14,10 +14,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   accountBalancesQuery,
+  accountsForTrendQuery,
   accountTypeOption,
   type AccountWithBalance,
 } from '@/features/accounts/repository';
-import { netWorthByCurrency } from '@/features/accounts/balances';
+import { accountMonthlySummaries } from '@/features/accounts/balances';
+import { transactionsForTrendQuery } from '@/features/transactions/repository';
+import { currentMonthKey, nextMonthStart } from '@/lib/dates';
 import { formatMoneyMinor } from '@/lib/money';
 import { colors, radius, spacing, typography } from '@/ui/theme';
 
@@ -29,17 +32,11 @@ function AccountRow({
   isLast: boolean;
 }) {
   const type = accountTypeOption(account.type);
-  const isLiability = account.isLiability;
-  const amount = isLiability
-    ? Math.abs(account.balanceMinor)
-    : account.balanceMinor;
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${account.name}. ${
-        isLiability ? 'Owed' : 'Balance'
-      } ${formatMoneyMinor(amount, account.currency)}. Tap to edit.`}
+      accessibilityLabel={`${account.name}. Tap to edit.`}
       onPress={() =>
         router.push({
           pathname: '/account-form',
@@ -64,23 +61,6 @@ function AccountRow({
           {account.institution?.trim() || type.label} · {account.currency}
         </Text>
       </View>
-      <View style={styles.accountAmountWrap}>
-        <Text
-          style={[
-            styles.accountAmount,
-            isLiability && styles.liabilityAmount,
-            account.balanceMinor < 0 && !isLiability && styles.negativeAmount,
-          ]}>
-          {formatMoneyMinor(amount, account.currency)}
-        </Text>
-        <Text style={styles.accountAmountHint}>
-          {account.archived
-            ? 'archived'
-            : isLiability
-              ? 'owed'
-              : 'available'}
-        </Text>
-      </View>
       <Ionicons
         name="chevron-forward"
         size={16}
@@ -95,10 +75,24 @@ export default function AccountsScreen() {
     accountBalancesQuery({ includeArchived: true }),
   );
   const accounts = useMemo(() => data ?? [], [data]);
-  const totals = useMemo(() => netWorthByCurrency(accounts), [accounts]);
+  const thisMonth = currentMonthKey();
+  const { data: trendAccountData } = useLiveQuery(accountsForTrendQuery(), []);
+  const { data: trendTxData } = useLiveQuery(
+    transactionsForTrendQuery(nextMonthStart(thisMonth)),
+    [thisMonth],
+  );
+
+  const accountBalanceCards = useMemo(
+    () =>
+      accountMonthlySummaries(
+        trendAccountData ?? [],
+        trendTxData ?? [],
+        thisMonth,
+      ).filter((entry) => !entry.archived),
+    [trendAccountData, trendTxData, thisMonth],
+  );
+
   const activeAccounts = accounts.filter((account) => !account.archived);
-  const assets = activeAccounts.filter((account) => !account.isLiability);
-  const liabilities = activeAccounts.filter((account) => account.isLiability);
   const archived = accounts.filter((account) => account.archived);
 
   return (
@@ -131,40 +125,45 @@ export default function AccountsScreen() {
           </View>
         ) : (
           <>
-            <View style={styles.netWorthRow}>
-              {totals.map((total) => (
-                <View key={total.currency} style={styles.netWorthCard}>
-                  <Text style={styles.netWorthLabel}>Net worth</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.netWorthRow}>
+              {accountBalanceCards.map((card) => (
+                <Pressable
+                  key={card.accountId}
+                  accessibilityRole="button"
+                  onPress={() =>
+                    router.push({
+                      pathname: '/account-form',
+                      params: { id: card.accountId },
+                    })
+                  }
+                  style={styles.netWorthCard}>
+                  <Text style={styles.netWorthLabel} numberOfLines={1}>
+                    {card.icon} {card.name}
+                  </Text>
                   <Text style={styles.netWorthAmount}>
-                    {formatMoneyMinor(total.netMinor, total.currency)}
+                    {formatMoneyMinor(card.balanceMinor, card.currency)}
                   </Text>
-                  <Text style={styles.netWorthMeta}>
-                    {total.accountCount}{' '}
-                    {total.accountCount === 1 ? 'account' : 'accounts'}
-                  </Text>
+                  <Text style={styles.netWorthMeta}>{card.currency}</Text>
                   <View style={styles.netWorthSplit}>
                     <View style={styles.netWorthSplitItem}>
-                      <Text style={styles.netWorthSplitLabel}>Assets</Text>
+                      <Text style={styles.netWorthSplitLabel}>Income</Text>
                       <Text style={styles.netWorthAssets}>
-                        {formatMoneyMinor(
-                          total.assetsMinor,
-                          total.currency,
-                        )}
+                        +{formatMoneyMinor(card.incomeMinor, card.currency)}
                       </Text>
                     </View>
                     <View style={styles.netWorthSplitItem}>
-                      <Text style={styles.netWorthSplitLabel}>Owed</Text>
+                      <Text style={styles.netWorthSplitLabel}>Expenses</Text>
                       <Text style={styles.netWorthLiabilities}>
-                        {formatMoneyMinor(
-                          total.liabilitiesMinor,
-                          total.currency,
-                        )}
+                        -{formatMoneyMinor(card.expenseMinor, card.currency)}
                       </Text>
                     </View>
                   </View>
-                </View>
+                </Pressable>
               ))}
-            </View>
+            </ScrollView>
 
             <View style={styles.actionsRow}>
               <Pressable
@@ -217,30 +216,15 @@ export default function AccountsScreen() {
               </Pressable>
             </View>
 
-            {assets.length > 0 ? (
+            {activeAccounts.length > 0 ? (
               <>
-                <Text style={styles.sectionLabel}>Assets</Text>
+                <Text style={styles.sectionLabel}>Accounts</Text>
                 <View style={styles.card}>
-                  {assets.map((account, index) => (
+                  {activeAccounts.map((account, index) => (
                     <AccountRow
                       key={account.id}
                       account={account}
-                      isLast={index === assets.length - 1}
-                    />
-                  ))}
-                </View>
-              </>
-            ) : null}
-
-            {liabilities.length > 0 ? (
-              <>
-                <Text style={styles.sectionLabel}>Liabilities</Text>
-                <View style={styles.card}>
-                  {liabilities.map((account, index) => (
-                    <AccountRow
-                      key={account.id}
-                      account={account}
-                      isLast={index === liabilities.length - 1}
+                      isLast={index === activeAccounts.length - 1}
                     />
                   ))}
                 </View>

@@ -148,3 +148,89 @@ export function netWorthTrend(
 
   return points;
 }
+
+export interface AccountSummaryInput extends TrendAccountLike {
+  name: string;
+  icon: string;
+  isLiability: boolean;
+  archived: boolean;
+}
+
+export interface AccountMonthlySummary {
+  accountId: string;
+  name: string;
+  icon: string;
+  currency: string;
+  isLiability: boolean;
+  archived: boolean;
+  incomeMinor: number;
+  expenseMinor: number;
+  balanceMinor: number;
+}
+
+/**
+ * Computes monthly income, expenses, and end-of-month balance independently
+ * for each account (no cross-account or currency aggregation).
+ */
+export function accountMonthlySummaries(
+  accounts: readonly AccountSummaryInput[],
+  transactions: readonly TrendTransactionLike[],
+  monthKey: string,
+): AccountMonthlySummary[] {
+  const stateById = new Map<
+    string,
+    { incomeMinor: number; expenseMinor: number; balanceMinor: number }
+  >();
+
+  for (const account of accounts) {
+    stateById.set(account.id, {
+      incomeMinor: 0,
+      expenseMinor: 0,
+      balanceMinor: account.openingBalanceMinor,
+    });
+  }
+
+  for (const tx of transactions) {
+    const txMonth = tx.occurredOn.slice(0, 7);
+    if (txMonth > monthKey) {
+      continue;
+    }
+
+    const source = stateById.get(tx.accountId);
+    if (source) {
+      const adds = tx.type === 'income' || tx.type === 'adjustment';
+      source.balanceMinor += adds ? tx.amountMinor : -tx.amountMinor;
+      if (txMonth === monthKey) {
+        if (tx.type === 'income') {
+          source.incomeMinor += tx.amountMinor;
+        } else if (tx.type === 'expense') {
+          source.expenseMinor += tx.amountMinor;
+        }
+      }
+    }
+
+    if (tx.type === 'transfer' && tx.transferAccountId) {
+      const dest = stateById.get(tx.transferAccountId);
+      if (dest) {
+        dest.balanceMinor += tx.amountMinor;
+      }
+    }
+  }
+
+  return accounts.map((account) => {
+    const state = stateById.get(account.id) ?? {
+      incomeMinor: 0,
+      expenseMinor: 0,
+      balanceMinor: account.openingBalanceMinor,
+    };
+    return {
+      accountId: account.id,
+      name: account.name,
+      icon: account.icon,
+      currency: account.currency,
+      isLiability: account.isLiability,
+      archived: account.archived,
+      ...state,
+    };
+  });
+}
