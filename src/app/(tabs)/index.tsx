@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { accountMonthlySummaries } from '@/features/accounts/balances';
 import {
   accountBalancesQuery,
+  accountOpeningBalancesQuery,
   accountsForTrendQuery,
   accountTypeOption,
 } from '@/features/accounts/repository';
@@ -29,6 +30,7 @@ import {
   shiftMonthKey,
 } from '@/lib/dates';
 import { formatMoneyMinor } from '@/lib/money';
+import { AddEntryFab } from '@/ui/AddEntryFab';
 import { colors, radius, spacing, typography } from '@/ui/theme';
 
 export default function HomeScreen() {
@@ -42,6 +44,10 @@ export default function HomeScreen() {
   const activeAccounts = useMemo(() => accountData ?? [], [accountData]);
 
   const { data: trendAccountData } = useLiveQuery(accountsForTrendQuery(), []);
+  const { data: openingBalanceData } = useLiveQuery(
+    accountOpeningBalancesQuery(),
+    [],
+  );
   const { data: trendTxData } = useLiveQuery(
     transactionsForTrendQuery(nextMonthStart(monthKey)),
     [monthKey],
@@ -52,8 +58,9 @@ export default function HomeScreen() {
         trendAccountData ?? [],
         trendTxData ?? [],
         monthKey,
+        openingBalanceData ?? [],
       ),
-    [trendAccountData, trendTxData, monthKey],
+    [trendAccountData, trendTxData, monthKey, openingBalanceData],
   );
   const accountSummaries = useMemo(
     () =>
@@ -335,12 +342,7 @@ export default function HomeScreen() {
         )}
       </ScrollView>
 
-      <Pressable
-        accessibilityLabel="Add entry"
-        onPress={() => router.push('/add')}
-        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}>
-        <Ionicons name="add" size={30} color={colors.white} />
-      </Pressable>
+      <AddEntryFab />
     </SafeAreaView>
   );
 }

@@ -223,4 +223,62 @@ describe('accountMonthlySummaries', () => {
       balanceMinor: 350_819,
     });
   });
+
+  it('supports multiple monthly opening balances per account independently', () => {
+    const accounts = [
+      {
+        id: 'acc_canara',
+        name: 'Canara',
+        icon: '🏦',
+        currency: 'INR',
+        isLiability: false,
+        archived: false,
+        openingBalanceMinor: 0,
+      },
+    ];
+    const openingBalances = [
+      { accountId: 'acc_canara', month: '2026-11', amountMinor: 2_000_000 },
+      { accountId: 'acc_canara', month: '2026-12', amountMinor: 3_091_000 },
+    ];
+    const txs = [
+      {
+        accountId: 'acc_canara',
+        transferAccountId: null,
+        type: 'income',
+        amountMinor: 1_091_000,
+        occurredOn: '2026-11-15',
+      },
+      {
+        accountId: 'acc_canara',
+        transferAccountId: null,
+        type: 'income',
+        amountMinor: 39_584_900,
+        occurredOn: '2026-12-02',
+      },
+      {
+        accountId: 'acc_canara',
+        transferAccountId: null,
+        type: 'expense',
+        amountMinor: 42_325_081,
+        occurredOn: '2026-12-10',
+      },
+    ];
+
+    expect(
+      accountMonthlySummaries(accounts, txs, '2026-10', openingBalances)[0]
+        ?.balanceMinor,
+    ).toBe(0);
+    expect(
+      accountMonthlySummaries(accounts, txs, '2026-11', openingBalances)[0]
+        ?.balanceMinor,
+    ).toBe(3_091_000);
+    expect(
+      accountMonthlySummaries(accounts, txs, '2026-12', openingBalances)[0]
+        ?.balanceMinor,
+    ).toBe(350_819);
+    expect(
+      accountMonthlySummaries(accounts, txs, '2027-01', openingBalances)[0]
+        ?.balanceMinor,
+    ).toBe(350_819);
+  });
 });

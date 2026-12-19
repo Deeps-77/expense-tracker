@@ -68,6 +68,28 @@ export const accounts = sqliteTable(
   ],
 );
 
+export const accountOpeningBalances = sqliteTable(
+  'account_opening_balances',
+  {
+    id: text('id').primaryKey(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    /** Calendar month key "YYYY-MM". */
+    month: text('month').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    deletedAt: integer('deleted_at'),
+  },
+  (table) => [
+    uniqueIndex('account_opening_balances_account_month_idx').on(
+      table.accountId,
+      table.month,
+    ),
+  ],
+);
+
 export const categories = sqliteTable('categories', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),

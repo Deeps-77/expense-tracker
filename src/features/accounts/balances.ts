@@ -173,6 +173,12 @@ export interface AccountMonthlySummary {
   balanceMinor: number;
 }
 
+export interface MonthlyOpeningBalanceLike {
+  accountId: string;
+  month: string;
+  amountMinor: number;
+}
+
 /**
  * Computes monthly income, expenses, and end-of-month balance independently
  * for each account (no cross-account or currency aggregation).
@@ -181,22 +187,70 @@ export function accountMonthlySummaries(
   accounts: readonly AccountSummaryInput[],
   transactions: readonly TrendTransactionLike[],
   monthKey: string,
+  openingBalances: readonly MonthlyOpeningBalanceLike[] = [],
 ): AccountMonthlySummary[] {
   const accountById = new Map(accounts.map((account) => [account.id, account]));
+  const anchorByAccount = new Map<
+    string,
+    { month: string; amountMinor: number } | null
+  >();
+  const hasAnyMonthlyEntry = new Set<string>();
+
+  for (const entry of openingBalances) {
+    hasAnyMonthlyEntry.add(entry.accountId);
+    if (entry.month > monthKey) {
+      continue;
+    }
+    const existing = anchorByAccount.get(entry.accountId);
+    if (!existing || entry.month > existing.month) {
+      anchorByAccount.set(entry.accountId, {
+        month: entry.month,
+        amountMinor: entry.amountMinor,
+      });
+    }
+  }
+
   const stateById = new Map<
     string,
     { incomeMinor: number; expenseMinor: number; balanceMinor: number }
   >();
 
   for (const account of accounts) {
-    const openingMonth = account.openingBalanceDate?.slice(0, 7) ?? null;
-    const includeOpening = openingMonth == null || monthKey >= openingMonth;
+    const anchor = anchorByAccount.get(account.id);
+    let initialBalance = 0;
+    if (anchor) {
+      initialBalance = anchor.amountMinor;
+    } else if (!hasAnyMonthlyEntry.has(account.id)) {
+      const openingMonth = account.openingBalanceDate?.slice(0, 7) ?? null;
+      const includeOpening = openingMonth == null || monthKey >= openingMonth;
+      initialBalance = includeOpening ? account.openingBalanceMinor : 0;
+    }
     stateById.set(account.id, {
       incomeMinor: 0,
       expenseMinor: 0,
-      balanceMinor: includeOpening ? account.openingBalanceMinor : 0,
+      balanceMinor: initialBalance,
     });
   }
+
+  const countsForAccountBalance = (
+    account: AccountSummaryInput,
+    txOccurredOn: string,
+    txMonth: string,
+  ): boolean => {
+    const anchor = anchorByAccount.get(account.id);
+    if (anchor) {
+      return txMonth >= anchor.month;
+    }
+    if (hasAnyMonthlyEntry.has(account.id)) {
+      return true;
+    }
+    const openingDate = account.openingBalanceDate;
+    return (
+      openingDate == null ||
+      monthKey < openingDate.slice(0, 7) ||
+      txOccurredOn >= openingDate
+    );
+  };
 
   for (const tx of transactions) {
     const txMonth = tx.occurredOn.slice(0, 7);
@@ -207,12 +261,7 @@ export function accountMonthlySummaries(
     const sourceAccount = accountById.get(tx.accountId);
     const source = stateById.get(tx.accountId);
     if (source && sourceAccount) {
-      const openingDate = sourceAccount.openingBalanceDate;
-      const countsForBalance =
-        openingDate == null ||
-        monthKey < openingDate.slice(0, 7) ||
-        tx.occurredOn >= openingDate;
-      if (countsForBalance) {
+      if (countsForAccountBalance(sourceAccount, tx.occurredOn, txMonth)) {
         const adds = tx.type === 'income' || tx.type === 'adjustment';
         source.balanceMinor += adds ? tx.amountMinor : -tx.amountMinor;
       }
@@ -229,12 +278,7 @@ export function accountMonthlySummaries(
       const destAccount = accountById.get(tx.transferAccountId);
       const dest = stateById.get(tx.transferAccountId);
       if (dest && destAccount) {
-        const destOpeningDate = destAccount.openingBalanceDate;
-        const countsForDest =
-          destOpeningDate == null ||
-          monthKey < destOpeningDate.slice(0, 7) ||
-          tx.occurredOn >= destOpeningDate;
-        if (countsForDest) {
+        if (countsForAccountBalance(destAccount, tx.occurredOn, txMonth)) {
           dest.balanceMinor += tx.amountMinor;
         }
       }

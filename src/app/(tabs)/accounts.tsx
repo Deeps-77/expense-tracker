@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   accountBalancesQuery,
+  accountOpeningBalancesQuery,
   accountsForTrendQuery,
   accountTypeOption,
   type AccountWithBalance,
@@ -77,6 +78,10 @@ export default function AccountsScreen() {
   const accounts = useMemo(() => data ?? [], [data]);
   const thisMonth = currentMonthKey();
   const { data: trendAccountData } = useLiveQuery(accountsForTrendQuery(), []);
+  const { data: openingBalanceData } = useLiveQuery(
+    accountOpeningBalancesQuery(),
+    [],
+  );
   const { data: trendTxData } = useLiveQuery(
     transactionsForTrendQuery(nextMonthStart(thisMonth)),
     [thisMonth],
@@ -88,8 +93,9 @@ export default function AccountsScreen() {
         trendAccountData ?? [],
         trendTxData ?? [],
         thisMonth,
+        openingBalanceData ?? [],
       ).filter((entry) => !entry.archived),
-    [trendAccountData, trendTxData, thisMonth],
+    [trendAccountData, trendTxData, thisMonth, openingBalanceData],
   );
 
   const activeAccounts = accounts.filter((account) => !account.archived);
@@ -125,10 +131,7 @@ export default function AccountsScreen() {
           </View>
         ) : (
           <>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.netWorthRow}>
+            <View style={styles.netWorthRow}>
               {accountBalanceCards.map((card) => (
                 <Pressable
                   key={card.accountId}
@@ -163,7 +166,7 @@ export default function AccountsScreen() {
                   </View>
                 </Pressable>
               ))}
-            </ScrollView>
+            </View>
 
             <View style={styles.actionsRow}>
               <Pressable

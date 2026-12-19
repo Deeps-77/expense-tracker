@@ -189,7 +189,6 @@ function BudgetEditor({
         style={styles.flex}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled">
-        <Text style={styles.eyebrow}>Monthly budget</Text>
         <Text style={styles.monthTitle}>
           {formatMonthLabel(initialMonthKey)}
         </Text>
@@ -264,10 +263,6 @@ function BudgetEditor({
           style={styles.amountInput}
           accessibilityLabel={`Budget amount in ${currency}`}
         />
-        <Text style={styles.hint}>
-          Home compares spending for this month with the limit and shows what
-          is left.
-        </Text>
 
         <Pressable
           accessibilityRole="button"

@@ -16,7 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { categoriesQuery } from '@/features/categories/repository';
 import { accountsQuery } from '@/features/accounts/repository';
-import { useCurrency } from '@/features/settings/useCurrency';
+import { AddEntryFab } from '@/ui/AddEntryFab';
 import {
   hasActiveFilters,
   SORT_OPTIONS,
@@ -45,7 +45,6 @@ interface TransactionSection {
 }
 
 export default function TransactionsScreen() {
-  const currency = useCurrency();
   const [monthKey, setMonthKey] = useState(() => currentMonthKey());
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -121,53 +120,6 @@ export default function TransactionsScreen() {
     (selectedAccountIds.length > 0 ? 1 : 0) +
     (typeFilter !== 'all' ? 1 : 0);
 
-  const cashflow = useMemo(() => {
-    const byCurrency = new Map<
-      string,
-      {
-        currency: string;
-        incomeMinor: number;
-        expenseMinor: number;
-        transferMinor: number;
-      }
-    >();
-
-    for (const row of rows) {
-      const entry = byCurrency.get(row.currency) ?? {
-        currency: row.currency,
-        incomeMinor: 0,
-        expenseMinor: 0,
-        transferMinor: 0,
-      };
-
-      if (row.type === 'income') {
-        entry.incomeMinor += row.amountMinor;
-      } else if (row.type === 'transfer') {
-        entry.transferMinor += row.amountMinor;
-      } else {
-        entry.expenseMinor += row.amountMinor;
-      }
-      byCurrency.set(row.currency, entry);
-    }
-
-    return Array.from(byCurrency.values())
-      .sort((a, b) => a.currency.localeCompare(b.currency))
-      .map((entry) => ({
-        ...entry,
-        netMinor: entry.incomeMinor - entry.expenseMinor,
-      }));
-  }, [rows]);
-
-  const displayTotals = cashflow.map((entry) => ({
-    currency: entry.currency,
-    amountMinor:
-      typeFilter === 'income'
-        ? entry.incomeMinor
-        : typeFilter === 'transfer'
-          ? entry.transferMinor
-          : entry.expenseMinor,
-  }));
-
   const sections = useMemo<TransactionSection[]>(() => {
     if (rows.length === 0) {
       return [];
@@ -229,20 +181,6 @@ export default function TransactionsScreen() {
       ],
     );
   };
-
-  const summaryLabel = isFiltered
-    ? 'Matching total'
-    : typeFilter === 'income'
-      ? isCurrentMonth
-        ? 'Received this month'
-        : `Received in ${formatMonthLabel(monthKey)}`
-      : typeFilter === 'transfer'
-        ? isCurrentMonth
-          ? 'Transferred this month'
-          : `Transferred in ${formatMonthLabel(monthKey)}`
-        : isCurrentMonth
-          ? 'Spent this month'
-          : `Spent in ${formatMonthLabel(monthKey)}`;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -315,7 +253,7 @@ export default function TransactionsScreen() {
                   setDebouncedSearch('');
                 }
               }}
-              placeholder="Search notes, categories, accounts"
+              placeholder="Search"
               placeholderTextColor={colors.textMuted}
               returnKeyType="search"
               autoCorrect={false}
@@ -589,41 +527,11 @@ export default function TransactionsScreen() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
         ListHeaderComponent={
-          <View style={styles.header}>
-            <Text style={styles.totalLabel}>{summaryLabel}</Text>
-            {displayTotals.length === 0 ? (
-              <Text style={styles.total}>
-                {formatMoneyMinor(0, currency)}
-              </Text>
-            ) : (
-              displayTotals.map((entry) => (
-                <Text key={entry.currency} style={styles.total}>
-                  {formatMoneyMinor(entry.amountMinor, entry.currency)}
-                </Text>
-              ))
-            )}
-            {typeFilter === 'all' && cashflow.length > 0 ? (
-              <View style={styles.cashflowRow}>
-                {cashflow.map((entry) => (
-                  <Text key={entry.currency} style={styles.cashflowText}>
-                    {entry.currency}: in{' '}
-                    {formatMoneyMinor(entry.incomeMinor, entry.currency)} · out{' '}
-                    {formatMoneyMinor(entry.expenseMinor, entry.currency)}
-                  </Text>
-                ))}
-              </View>
-            ) : null}
-            <Text style={styles.count}>
-              {rows.length === 0
-                ? isFiltered
-                  ? 'No matching entries'
-                  : 'No entries yet'
-                : `${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}`}
-            </Text>
-            {error ? (
+          error ? (
+            <View style={styles.header}>
               <Text style={styles.errorText}>{error.message}</Text>
-            ) : null}
-          </View>
+            </View>
+          ) : undefined
         }
         renderSectionHeader={({ section }) =>
           section.title ? (
@@ -740,12 +648,7 @@ export default function TransactionsScreen() {
         }
       />
 
-      <Pressable
-        accessibilityLabel="Add entry"
-        onPress={() => router.push('/add')}
-        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}>
-        <Ionicons name="add" size={30} color={colors.white} />
-      </Pressable>
+      <AddEntryFab />
     </SafeAreaView>
   );
 }
