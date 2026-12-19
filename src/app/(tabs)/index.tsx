@@ -16,18 +16,12 @@ import {
   accountBalancesQuery,
   accountTypeOption,
 } from '@/features/accounts/repository';
-import { netWorthByCurrency } from '@/features/accounts/balances';
 import { budgetLimitQuery } from '@/features/budgets/repository';
 import { computeBudgetProgress } from '@/features/budgets/progress';
-import { useCurrency } from '@/features/settings/useCurrency';
-import {
-  monthCashflowQuery,
-  recentTransactionsQuery,
-  type TransactionListItem,
-} from '@/features/transactions/repository';
+import { MonthlyInsightsSection } from '@/features/insights/MonthlyInsightsSection';
+import { monthCashflowQuery } from '@/features/transactions/repository';
 import {
   currentMonthKey,
-  formatDayLabel,
   formatMonthLabel,
   shiftMonthKey,
 } from '@/lib/dates';
@@ -42,20 +36,14 @@ interface MonthCurrencyTotal {
 }
 
 export default function HomeScreen() {
-  const preferredCurrency = useCurrency();
   const thisMonth = currentMonthKey();
   const [monthKey, setMonthKey] = useState(thisMonth);
   const isCurrentMonth = monthKey === thisMonth;
 
   const { data: accountData, error: accountError } = useLiveQuery(
-    accountBalancesQuery({ includeArchived: true }),
+    accountBalancesQuery({ includeArchived: false }),
   );
-  const accounts = useMemo(() => accountData ?? [], [accountData]);
-  const activeAccounts = useMemo(
-    () => accounts.filter((account) => !account.archived),
-    [accounts],
-  );
-  const totals = useMemo(() => netWorthByCurrency(accounts), [accounts]);
+  const activeAccounts = useMemo(() => accountData ?? [], [accountData]);
 
   const { data: cashflowData } = useLiveQuery(monthCashflowQuery(monthKey), [
     monthKey,
@@ -86,11 +74,7 @@ export default function HomeScreen() {
       }));
   }, [cashflowData]);
 
-  const { data: recentData } = useLiveQuery(recentTransactionsQuery(5));
-  const recent = useMemo(() => recentData ?? [], [recentData]);
-
   const { data: budgetData } = useLiveQuery(budgetLimitQuery(monthKey), [monthKey]);
-  const primaryCurrency = totals[0]?.currency ?? preferredCurrency;
   const overallBudgetRow = budgetData?.find(
     (row) => row.accountId == null && row.categoryId == null,
   ) ?? null;
@@ -185,66 +169,6 @@ export default function HomeScreen() {
           </View>
         ) : (
           <>
-            <View style={styles.netWorthCard}>
-              <View style={styles.netWorthTop}>
-                <Text style={styles.netWorthLabel}>Net worth</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="View accounts"
-                  onPress={() => router.push('/accounts')}
-                  hitSlop={8}>
-                  <Text style={styles.netWorthLink}>Accounts</Text>
-                </Pressable>
-              </View>
-              {totals.length === 0 ? (
-                <Text style={styles.netWorthAmount}>
-                  {formatMoneyMinor(0, primaryCurrency)}
-                </Text>
-              ) : (
-                totals.map((total) => (
-                  <Text key={total.currency} style={styles.netWorthAmount}>
-                    {formatMoneyMinor(total.netMinor, total.currency)}
-                  </Text>
-                ))
-              )}
-              <View style={styles.netWorthSplit}>
-                <View style={styles.splitItem}>
-                  <Text style={styles.splitLabel}>Assets</Text>
-                  <Text style={styles.splitAssets}>
-                    {formatMoneyMinor(
-                      totals.reduce(
-                        (sum, total) =>
-                          total.currency === primaryCurrency
-                            ? sum + total.assetsMinor
-                            : sum,
-                        0,
-                      ),
-                      primaryCurrency,
-                    )}
-                  </Text>
-                </View>
-                <View style={styles.splitItem}>
-                  <Text style={styles.splitLabel}>Owed</Text>
-                  <Text style={styles.splitLiabilities}>
-                    {formatMoneyMinor(
-                      totals.reduce(
-                        (sum, total) =>
-                          total.currency === primaryCurrency
-                            ? sum + total.liabilitiesMinor
-                            : sum,
-                        0,
-                      ),
-                      primaryCurrency,
-                    )}
-                  </Text>
-                </View>
-                <View style={styles.splitItem}>
-                  <Text style={styles.splitLabel}>Accounts</Text>
-                  <Text style={styles.splitCount}>{activeAccounts.length}</Text>
-                </View>
-              </View>
-            </View>
-
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <Text style={styles.cardTitle}>
@@ -408,35 +332,7 @@ export default function HomeScreen() {
               </Pressable>
             </ScrollView>
 
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Recent</Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/transactions')}
-                hitSlop={8}>
-                <Text style={styles.sectionLink}>See all</Text>
-              </Pressable>
-            </View>
-
-            {recent.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Text style={styles.emptyEmoji}>🧾</Text>
-                <Text style={styles.emptyTitle}>Nothing logged yet</Text>
-                <Text style={styles.emptyBody}>
-                  Add an expense, income, or transfer to get started.
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.listCard}>
-                {recent.map((item, index) => (
-                  <RecentRow
-                    key={item.id}
-                    item={item}
-                    isLast={index === recent.length - 1}
-                  />
-                ))}
-              </View>
-            )}
+            <MonthlyInsightsSection monthKey={monthKey} />
           </>
         )}
       </ScrollView>
@@ -448,81 +344,6 @@ export default function HomeScreen() {
         <Ionicons name="add" size={30} color={colors.white} />
       </Pressable>
     </SafeAreaView>
-  );
-}
-
-function RecentRow({
-  item,
-  isLast,
-}: {
-  item: TransactionListItem;
-  isLast: boolean;
-}) {
-  const isTransfer = item.type === 'transfer';
-  const isIncome = item.type === 'income';
-  const title = isTransfer
-    ? `${item.accountName ?? 'Account'} → ${
-        item.transferAccountName ?? 'Account'
-      }`
-    : item.categoryName ?? (isIncome ? 'Income' : 'Uncategorized');
-  const subtitle = [
-    formatDayLabel(item.occurredOn),
-    isTransfer ? null : item.accountName,
-    item.note,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const iconColor = isTransfer
-    ? colors.primary
-    : item.categoryColor ?? '#64748B';
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={() =>
-        router.push({ pathname: '/edit/[id]', params: { id: item.id } })
-      }
-      style={({ pressed }) => [
-        styles.recentRow,
-        !isLast && styles.recentRowDivider,
-        pressed && styles.recentRowPressed,
-      ]}>
-      <View
-        style={[styles.recentIcon, { backgroundColor: `${iconColor}1A` }]}>
-        {isTransfer ? (
-          <Ionicons
-            name="swap-horizontal"
-            size={18}
-            color={colors.primary}
-          />
-        ) : (
-          <Text style={styles.recentEmoji}>
-            {item.categoryEmoji ?? (isIncome ? '💰' : '🏷️')}
-          </Text>
-        )}
-      </View>
-      <View style={styles.recentBody}>
-        <Text style={styles.recentTitle} numberOfLines={1}>
-          {title}
-        </Text>
-        <Text style={styles.recentSubtitle} numberOfLines={1}>
-          {subtitle}
-        </Text>
-      </View>
-      <Text
-        style={[
-          styles.recentAmount,
-          isIncome && styles.incomeValue,
-          isTransfer && styles.transferAmount,
-        ]}>
-        {isTransfer
-          ? formatMoneyMinor(item.amountMinor, item.currency)
-          : `${isIncome ? '+' : '-'}${formatMoneyMinor(
-              item.amountMinor,
-              item.currency,
-            )}`}
-      </Text>
-    </Pressable>
   );
 }
 

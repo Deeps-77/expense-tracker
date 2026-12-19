@@ -69,13 +69,6 @@ export default function TabsLayout() {
           tabBarIcon: tabIcon('flag-outline'),
         }}
       />
-      <Tabs.Screen
-        name="insights"
-        options={{
-          title: 'Insights',
-          tabBarIcon: tabIcon('stats-chart-outline'),
-        }}
-      />
     </Tabs>
   );
 }
