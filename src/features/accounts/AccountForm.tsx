@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -19,6 +20,12 @@ import {
 } from '@/features/accounts/repository';
 import { CURRENCY_OPTIONS } from '@/lib/constants';
 import {
+  currentMonthKey,
+  dateKeyToDate,
+  formatDayLabel,
+  toDateKey,
+} from '@/lib/dates';
+import {
   AMOUNT_ERROR_MESSAGES,
   formatAmountInput,
   parseAmountToMinor,
@@ -31,6 +38,7 @@ export interface AccountFormValues {
   institution: string;
   currency: string;
   openingBalanceMinor: number;
+  openingBalanceDate: string | null;
   creditLimitMinor: number | null;
 }
 
@@ -62,6 +70,10 @@ export function AccountForm({
   const [openingAmount, setOpeningAmount] = useState(() =>
     initial ? formatAmountInput(Math.abs(initial.openingBalanceMinor)) : '',
   );
+  const [openingBalanceDate, setOpeningBalanceDate] = useState<string>(
+    () => initial?.openingBalanceDate ?? `${currentMonthKey()}-01`,
+  );
+  const [showOpeningDatePicker, setShowOpeningDatePicker] = useState(false);
   const [creditLimit, setCreditLimit] = useState(() =>
     initial?.creditLimitMinor
       ? formatAmountInput(initial.creditLimitMinor)
@@ -114,6 +126,8 @@ export function AccountForm({
         institution,
         currency,
         openingBalanceMinor,
+        openingBalanceDate:
+          openingBalanceMinor !== 0 ? openingBalanceDate : null,
         creditLimitMinor,
       });
     } catch (reason: unknown) {
@@ -257,6 +271,33 @@ export function AccountForm({
           {isLiability
             ? 'Enter how much you currently owe. It is subtracted from your total balance.'
             : 'The balance before the transactions you are about to log.'}
+        </Text>
+
+        <Text style={styles.sectionLabel}>Opening balance starts from</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Opening balance date"
+          onPress={() => setShowOpeningDatePicker(true)}
+          style={styles.inputRow}>
+          <Ionicons name="calendar-outline" size={18} color={colors.primary} />
+          <Text style={styles.dateValue}>
+            {formatDayLabel(openingBalanceDate)}
+          </Text>
+        </Pressable>
+        {showOpeningDatePicker ? (
+          <DateTimePicker
+            value={dateKeyToDate(openingBalanceDate)}
+            mode="date"
+            onChange={(_event, picked) => {
+              setShowOpeningDatePicker(false);
+              if (picked) {
+                setOpeningBalanceDate(toDateKey(picked));
+              }
+            }}
+          />
+        ) : null}
+        <Text style={styles.hint}>
+          Months before this date will not include this opening balance.
         </Text>
 
         {type === 'credit_card' ? (
@@ -417,6 +458,22 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.md,
     fontSize: typography.body,
+    color: colors.text,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+  },
+  dateValue: {
+    fontSize: typography.body,
+    fontWeight: '600',
     color: colors.text,
   },
   currencyRow: {

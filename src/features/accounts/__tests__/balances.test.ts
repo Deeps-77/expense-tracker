@@ -171,4 +171,56 @@ describe('accountMonthlySummaries', () => {
       balanceMinor: 40_000,
     });
   });
+
+  it('respects openingBalanceDate so prior months do not include the opening balance', () => {
+    const accounts = [
+      {
+        id: 'acc_canara',
+        name: 'Canara',
+        icon: '🏦',
+        currency: 'INR',
+        isLiability: false,
+        archived: false,
+        openingBalanceMinor: 3_091_000,
+        openingBalanceDate: '2026-12-01',
+      },
+    ];
+    const txs = [
+      {
+        accountId: 'acc_canara',
+        transferAccountId: null,
+        type: 'income',
+        amountMinor: 39_584_900,
+        occurredOn: '2026-12-02',
+      },
+      {
+        accountId: 'acc_canara',
+        transferAccountId: null,
+        type: 'expense',
+        amountMinor: 42_325_081,
+        occurredOn: '2026-12-10',
+      },
+    ];
+
+    const nov = accountMonthlySummaries(accounts, txs, '2026-11');
+    expect(nov[0]).toMatchObject({
+      incomeMinor: 0,
+      expenseMinor: 0,
+      balanceMinor: 0,
+    });
+
+    const dec = accountMonthlySummaries(accounts, txs, '2026-12');
+    expect(dec[0]).toMatchObject({
+      incomeMinor: 39_584_900,
+      expenseMinor: 42_325_081,
+      balanceMinor: 350_819,
+    });
+
+    const jan = accountMonthlySummaries(accounts, txs, '2027-01');
+    expect(jan[0]).toMatchObject({
+      incomeMinor: 0,
+      expenseMinor: 0,
+      balanceMinor: 350_819,
+    });
+  });
 });

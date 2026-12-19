@@ -45,6 +45,8 @@ export const accounts = sqliteTable(
     openingBalanceMinor: integer('opening_balance_minor')
       .notNull()
       .default(0),
+    /** Optional "YYYY-MM-DD" date from which openingBalanceMinor applies. */
+    openingBalanceDate: text('opening_balance_date'),
     /** Optional credit limit for cards, in minor units. */
     creditLimitMinor: integer('credit_limit_minor'),
     icon: text('icon').notNull().default('🏦'),

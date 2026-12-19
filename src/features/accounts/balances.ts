@@ -66,6 +66,7 @@ export interface TrendAccountLike {
   id: string;
   currency: string;
   openingBalanceMinor: number;
+  openingBalanceDate?: string | null;
 }
 
 export interface TrendTransactionLike {
@@ -135,10 +136,14 @@ export function netWorthTrend(
 
     const byCurrency = new Map<string, number>();
     for (const account of accounts) {
+      const openingMonth = account.openingBalanceDate?.slice(0, 7) ?? null;
+      const beforeOpening = openingMonth != null && monthKey < openingMonth;
+      const accountBalance = beforeOpening
+        ? (balanceByAccount.get(account.id) ?? 0) - account.openingBalanceMinor
+        : (balanceByAccount.get(account.id) ?? 0);
       byCurrency.set(
         account.currency,
-        (byCurrency.get(account.currency) ?? 0) +
-          (balanceByAccount.get(account.id) ?? 0),
+        (byCurrency.get(account.currency) ?? 0) + accountBalance,
       );
     }
     for (const [currency, netMinor] of byCurrency) {
@@ -177,16 +182,19 @@ export function accountMonthlySummaries(
   transactions: readonly TrendTransactionLike[],
   monthKey: string,
 ): AccountMonthlySummary[] {
+  const accountById = new Map(accounts.map((account) => [account.id, account]));
   const stateById = new Map<
     string,
     { incomeMinor: number; expenseMinor: number; balanceMinor: number }
   >();
 
   for (const account of accounts) {
+    const openingMonth = account.openingBalanceDate?.slice(0, 7) ?? null;
+    const includeOpening = openingMonth == null || monthKey >= openingMonth;
     stateById.set(account.id, {
       incomeMinor: 0,
       expenseMinor: 0,
-      balanceMinor: account.openingBalanceMinor,
+      balanceMinor: includeOpening ? account.openingBalanceMinor : 0,
     });
   }
 
@@ -196,10 +204,18 @@ export function accountMonthlySummaries(
       continue;
     }
 
+    const sourceAccount = accountById.get(tx.accountId);
     const source = stateById.get(tx.accountId);
-    if (source) {
-      const adds = tx.type === 'income' || tx.type === 'adjustment';
-      source.balanceMinor += adds ? tx.amountMinor : -tx.amountMinor;
+    if (source && sourceAccount) {
+      const openingDate = sourceAccount.openingBalanceDate;
+      const countsForBalance =
+        openingDate == null ||
+        monthKey < openingDate.slice(0, 7) ||
+        tx.occurredOn >= openingDate;
+      if (countsForBalance) {
+        const adds = tx.type === 'income' || tx.type === 'adjustment';
+        source.balanceMinor += adds ? tx.amountMinor : -tx.amountMinor;
+      }
       if (txMonth === monthKey) {
         if (tx.type === 'income') {
           source.incomeMinor += tx.amountMinor;
@@ -210,9 +226,17 @@ export function accountMonthlySummaries(
     }
 
     if (tx.type === 'transfer' && tx.transferAccountId) {
+      const destAccount = accountById.get(tx.transferAccountId);
       const dest = stateById.get(tx.transferAccountId);
-      if (dest) {
-        dest.balanceMinor += tx.amountMinor;
+      if (dest && destAccount) {
+        const destOpeningDate = destAccount.openingBalanceDate;
+        const countsForDest =
+          destOpeningDate == null ||
+          monthKey < destOpeningDate.slice(0, 7) ||
+          tx.occurredOn >= destOpeningDate;
+        if (countsForDest) {
+          dest.balanceMinor += tx.amountMinor;
+        }
       }
     }
   }

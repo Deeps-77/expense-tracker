@@ -62,6 +62,13 @@ export default function TabsLayout() {
           tabBarIcon: tabIcon('swap-vertical-outline'),
         }}
       />
+      <Tabs.Screen
+        name="chat"
+        options={{
+          title: 'Chat',
+          tabBarIcon: tabIcon('chatbubble-ellipses-outline'),
+        }}
+      />
     </Tabs>
   );
 }

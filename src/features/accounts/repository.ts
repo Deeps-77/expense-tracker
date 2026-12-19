@@ -94,6 +94,7 @@ export interface AccountInput {
   institution?: string | null;
   currency: string;
   openingBalanceMinor: number;
+  openingBalanceDate?: string | null;
   creditLimitMinor?: number | null;
 }
 
@@ -222,6 +223,7 @@ export async function addAccount(input: AccountInput): Promise<string> {
     institution: input.institution?.trim() || null,
     currency: input.currency,
     openingBalanceMinor: input.openingBalanceMinor,
+    openingBalanceDate: input.openingBalanceDate ?? null,
     creditLimitMinor: input.creditLimitMinor ?? null,
     icon: type.emoji,
     color: type.color,
@@ -268,6 +270,7 @@ export async function updateAccount(
       institution: input.institution?.trim() || null,
       currency: input.currency,
       openingBalanceMinor: input.openingBalanceMinor,
+      openingBalanceDate: input.openingBalanceDate ?? null,
       creditLimitMinor: input.creditLimitMinor ?? null,
       icon: type.emoji,
       color: type.color,
@@ -375,6 +378,7 @@ export function accountsForTrendQuery() {
       isLiability: accounts.isLiability,
       archived: accounts.archived,
       openingBalanceMinor: accounts.openingBalanceMinor,
+      openingBalanceDate: accounts.openingBalanceDate,
     })
     .from(accounts)
     .where(isNull(accounts.deletedAt))
