@@ -137,26 +137,6 @@ export function MonthlyInsightsSection({
     }));
   }, [cashflowData, trendMonthKeys, activeCurrency]);
 
-  const accountSpend = useMemo(() => {
-    const byAccount = new Map<
-      string,
-      { accountId: string; accountName: string | null; amountMinor: number }
-    >();
-    for (const row of currencyRows) {
-      if (!row.accountId) continue;
-      const entry = byAccount.get(row.accountId) ?? {
-        accountId: row.accountId,
-        accountName: row.accountName,
-        amountMinor: 0,
-      };
-      entry.amountMinor += row.amountMinor;
-      byAccount.set(row.accountId, entry);
-    }
-    return Array.from(byAccount.values()).sort(
-      (a, b) => b.amountMinor - a.amountMinor,
-    );
-  }, [currencyRows]);
-
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Insights</Text>
@@ -285,32 +265,6 @@ export function MonthlyInsightsSection({
               currency={activeCurrency}
             />
           </View>
-
-          {accountSpend.length > 0 ? (
-            <View style={styles.card}>
-              <View style={styles.cardHeader}>
-                <View>
-                  <Text style={styles.cardTitle}>By account</Text>
-                  <Text style={styles.cardSubtitle}>
-                    Where this month spending came from
-                  </Text>
-                </View>
-                <Text style={styles.cardMeta}>{activeCurrency}</Text>
-              </View>
-              <View style={styles.accountList}>
-                {accountSpend.map((account) => (
-                  <View key={account.accountId} style={styles.accountRow}>
-                    <Text style={styles.accountName} numberOfLines={1}>
-                      {account.accountName ?? 'Account'}
-                    </Text>
-                    <Text style={styles.accountAmount}>
-                      {formatMoneyMinor(account.amountMinor, activeCurrency)}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          ) : null}
         </>
       )}
 

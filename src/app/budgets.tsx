@@ -125,7 +125,6 @@ export default function BudgetsScreen() {
       style={styles.safeArea}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}>
-      <Text style={styles.subtitle}>Keep spending inside your limit</Text>
 
         <View style={styles.monthBar}>
           <Pressable

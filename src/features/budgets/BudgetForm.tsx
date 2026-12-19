@@ -195,7 +195,7 @@ function BudgetEditor({
         <Text style={styles.subtitle}>
           {selectedAccount
             ? `Limit for ${selectedAccount.name}. Only ${currency} expenses.`
-            : `One limit for the whole month. Only ${currency} expenses count toward it.`}
+            : `One limit for whole month. Only ${currency} expenses.`}
         </Text>
 
         {accounts.length > 0 ? (
