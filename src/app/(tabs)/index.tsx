@@ -12,17 +12,23 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { netWorthTrend } from '@/features/accounts/balances';
 import {
   accountBalancesQuery,
+  accountsForTrendQuery,
   accountTypeOption,
 } from '@/features/accounts/repository';
 import { budgetLimitQuery } from '@/features/budgets/repository';
 import { computeBudgetProgress } from '@/features/budgets/progress';
 import { MonthlyInsightsSection } from '@/features/insights/MonthlyInsightsSection';
-import { monthCashflowQuery } from '@/features/transactions/repository';
+import {
+  monthCashflowQuery,
+  transactionsForTrendQuery,
+} from '@/features/transactions/repository';
 import {
   currentMonthKey,
   formatMonthLabel,
+  nextMonthStart,
   shiftMonthKey,
 } from '@/lib/dates';
 import { formatMoneyMinor } from '@/lib/money';
@@ -32,7 +38,7 @@ interface MonthCurrencyTotal {
   currency: string;
   incomeMinor: number;
   expenseMinor: number;
-  savedMinor: number;
+  balanceMinor: number;
 }
 
 export default function HomeScreen() {
@@ -48,6 +54,11 @@ export default function HomeScreen() {
   const { data: cashflowData } = useLiveQuery(monthCashflowQuery(monthKey), [
     monthKey,
   ]);
+  const { data: trendAccountData } = useLiveQuery(accountsForTrendQuery(), []);
+  const { data: trendTxData } = useLiveQuery(
+    transactionsForTrendQuery(nextMonthStart(monthKey)),
+    [monthKey],
+  );
   const cashflow = useMemo<MonthCurrencyTotal[]>(() => {
     const byCurrency = new Map<
       string,
@@ -66,13 +77,33 @@ export default function HomeScreen() {
       }
       byCurrency.set(row.currency, entry);
     }
+
+    const balancePoints = netWorthTrend(
+      trendAccountData ?? [],
+      trendTxData ?? [],
+      [monthKey],
+    );
+    const balanceByCurrency = new Map<string, number>();
+    for (const point of balancePoints) {
+      balanceByCurrency.set(point.currency, point.netMinor);
+      if (!byCurrency.has(point.currency) && point.netMinor !== 0) {
+        byCurrency.set(point.currency, {
+          currency: point.currency,
+          incomeMinor: 0,
+          expenseMinor: 0,
+        });
+      }
+    }
+
     return Array.from(byCurrency.values())
       .sort((a, b) => a.currency.localeCompare(b.currency))
       .map((entry) => ({
         ...entry,
-        savedMinor: entry.incomeMinor - entry.expenseMinor,
+        balanceMinor:
+          balanceByCurrency.get(entry.currency) ??
+          entry.incomeMinor - entry.expenseMinor,
       }));
-  }, [cashflowData]);
+  }, [cashflowData, trendAccountData, trendTxData, monthKey]);
 
   const { data: budgetData } = useLiveQuery(budgetLimitQuery(monthKey), [monthKey]);
   const overallBudgetRow = budgetData?.find(
@@ -104,6 +135,20 @@ export default function HomeScreen() {
             <Text style={styles.title}>Home</Text>
             <Text style={styles.subtitle}>{formatMonthLabel(monthKey)}</Text>
           </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Budgets"
+            onPress={() => router.push('/budgets')}
+            style={({ pressed }) => [
+              styles.iconButton,
+              pressed && styles.iconButtonPressed,
+            ]}>
+            <Ionicons
+              name="flag-outline"
+              size={20}
+              color={colors.text}
+            />
+          </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Settings"
@@ -202,13 +247,13 @@ export default function HomeScreen() {
                         </Text>
                       </View>
                       <View style={styles.cashflowItem}>
-                        <Text style={styles.cashflowLabel}>Saved</Text>
+                        <Text style={styles.cashflowLabel}>Balance</Text>
                         <Text
                           style={[
                             styles.savedValue,
-                            entry.savedMinor < 0 && styles.expenseValue,
+                            entry.balanceMinor < 0 && styles.expenseValue,
                           ]}>
-                          {formatMoneyMinor(entry.savedMinor, entry.currency)}
+                          {formatMoneyMinor(entry.balanceMinor, entry.currency)}
                         </Text>
                       </View>
                     </View>

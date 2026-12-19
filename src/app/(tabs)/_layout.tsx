@@ -62,13 +62,6 @@ export default function TabsLayout() {
           tabBarIcon: tabIcon('swap-vertical-outline'),
         }}
       />
-      <Tabs.Screen
-        name="budgets"
-        options={{
-          title: 'Budgets',
-          tabBarIcon: tabIcon('flag-outline'),
-        }}
-      />
     </Tabs>
   );
 }

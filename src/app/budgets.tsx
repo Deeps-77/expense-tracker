@@ -10,7 +10,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { accountBalancesQuery } from '@/features/accounts/repository';
 import { BudgetSummaryCard } from '@/features/budgets/BudgetSummaryCard';
@@ -122,12 +121,11 @@ export default function BudgetsScreen() {
   const errorMessage = budgetError?.message ?? error?.message;
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Budgets</Text>
-        <Text style={styles.subtitle}>Keep spending inside your limit</Text>
+    <ScrollView
+      style={styles.safeArea}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}>
+      <Text style={styles.subtitle}>Keep spending inside your limit</Text>
 
         <View style={styles.monthBar}>
           <Pressable
@@ -395,7 +393,6 @@ export default function BudgetsScreen() {
           </>
         )}
       </ScrollView>
-    </SafeAreaView>
   );
 }
 
