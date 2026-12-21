@@ -13,10 +13,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { isChatConfigured, loadChatConfig } from '@/features/chat/config';
 import {
   ChatNotConfiguredError,
   chatRagProvider,
+  getChatBackend,
+  type ChatBackend,
   type ChatMessage,
 } from '@/features/chat/ragAdapter';
 import { colors, radius, spacing, typography } from '@/ui/theme';
@@ -50,20 +51,22 @@ export default function ChatScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
-  const [configured, setConfigured] = useState<boolean | null>(null);
+  const [backend, setBackend] = useState<ChatBackend | null | undefined>(
+    undefined,
+  );
 
-  // Re-check the saved config every time the tab gains focus, so returning
-  // from AI settings immediately enables or disables the composer.
+  // Re-check the saved local LLM and Cloudflare configs every time the tab
+  // gains focus, so returning from settings enables or disables the composer.
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
 
-      loadChatConfig()
-        .then((config) => {
-          if (!cancelled) setConfigured(isChatConfigured(config));
+      getChatBackend()
+        .then((active) => {
+          if (!cancelled) setBackend(active);
         })
         .catch(() => {
-          if (!cancelled) setConfigured(false);
+          if (!cancelled) setBackend(null);
         });
 
       return () => {
@@ -76,8 +79,9 @@ export default function ChatScreen() {
     const prompt = (override ?? input).trim();
     if (!prompt || sending) return;
 
-    if (configured !== true) {
-      router.push('/chat-settings');
+    if (backend === undefined) return;
+    if (backend === null) {
+      router.push('/llm-settings');
       return;
     }
 
@@ -95,7 +99,7 @@ export default function ChatScreen() {
       ]);
     } catch (reason: unknown) {
       if (reason instanceof ChatNotConfiguredError) {
-        setConfigured(false);
+        setBackend(null);
       }
       setMessages((prev) => [
         ...prev,
@@ -112,7 +116,8 @@ export default function ChatScreen() {
     }
   };
 
-  const canSend = input.trim().length > 0 && !sending && configured === true;
+  const ready = backend !== undefined && backend !== null;
+  const canSend = input.trim().length > 0 && !sending && ready;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -149,11 +154,11 @@ export default function ChatScreen() {
           </View>
         </View>
 
-        {configured === null ? (
+        {backend === undefined ? (
           <View style={styles.centered}>
             <ActivityIndicator color={colors.primary} />
           </View>
-        ) : configured === false ? (
+        ) : backend === null ? (
           <View style={styles.centered}>
             <View style={styles.setupCard}>
               <View style={styles.setupIcon}>
@@ -165,23 +170,33 @@ export default function ChatScreen() {
               </View>
               <Text style={styles.setupTitle}>Connect your AI assistant</Text>
               <Text style={styles.setupBody}>
-                Add your Cloudflare Workers AI account ID, API token, and model
-                to ask questions about your spending. Everything is stored on
-                this device.
+                Connect a local model such as Ollama, or use Cloudflare Workers
+                AI, to ask questions about your spending. Everything is stored
+                on this device.
               </Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Open AI settings"
-                onPress={() => router.push('/chat-settings')}
+                accessibilityLabel="Open Local LLM settings"
+                onPress={() => router.push('/llm-settings')}
                 style={({ pressed }) => [
                   styles.setupButton,
                   pressed && styles.sendButtonPressed,
                 ]}>
-                <Text style={styles.setupButtonText}>Open AI settings</Text>
+                <Text style={styles.setupButtonText}>Local LLM settings</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open Cloudflare AI settings"
+                onPress={() => router.push('/chat-settings')}
+                style={({ pressed }) => [
+                  styles.setupLinkButton,
+                  pressed && styles.setupLinkPressed,
+                ]}>
+                <Text style={styles.setupLinkText}>Cloudflare settings</Text>
               </Pressable>
               <Text style={styles.setupPrivacy}>
-                Only a spending summary and your messages are sent to
-                Cloudflare.
+                Only a spending summary and your messages are sent to the
+                provider you choose.
               </Text>
             </View>
           </View>
@@ -268,19 +283,16 @@ export default function ChatScreen() {
           <TextInput
             value={input}
             onChangeText={setInput}
-            editable={configured === true}
+            editable={ready}
             placeholder={
-              configured === false
+              backend === null
                 ? 'Set up AI to start chatting…'
                 : 'Ask about your spending…'
             }
             placeholderTextColor={colors.textMuted}
             multiline
             maxLength={1000}
-            style={[
-              styles.input,
-              configured !== true && styles.inputDisabled,
-            ]}
+            style={[styles.input, !ready && styles.inputDisabled]}
             accessibilityLabel="Chat message"
           />
           <Pressable
@@ -403,6 +415,19 @@ const styles = StyleSheet.create({
   setupButtonText: {
     color: colors.white,
     fontSize: typography.body,
+    fontWeight: '700',
+  },
+  setupLinkButton: {
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+  },
+  setupLinkPressed: {
+    backgroundColor: colors.primarySoft,
+  },
+  setupLinkText: {
+    color: colors.primary,
+    fontSize: typography.caption,
     fontWeight: '700',
   },
   setupPrivacy: {

@@ -138,6 +138,35 @@ describe('validateChatConfig', () => {
     expect(errors.maxTokens).toBeDefined();
     expect(errors.contextMonths).toBeDefined();
   });
+
+  it('can save tuning without Cloudflare when a local LLM is active', () => {
+    const localOnly = validConfig({
+      accountId: '',
+      apiToken: '',
+      model: '',
+    });
+    expect(
+      validateChatConfig(localOnly, { requireCloudflare: false }),
+    ).toEqual({});
+    // Strict validation still treats this as an unconfigured Cloudflare setup.
+    expect(Object.keys(validateChatConfig(localOnly)).sort()).toEqual([
+      'accountId',
+      'apiToken',
+      'model',
+    ]);
+  });
+
+  it('still validates a partially filled Cloudflare block when optional', () => {
+    const partial = validConfig({
+      accountId: '',
+      apiToken: '',
+      model: '@cf/meta/llama-3.1-8b-instruct',
+    });
+    const errors = validateChatConfig(partial, { requireCloudflare: false });
+    expect(errors.accountId).toBeDefined();
+    expect(errors.apiToken).toBeDefined();
+    expect(errors.model).toBeUndefined();
+  });
 });
 
 describe('parseChatConfigForm', () => {
@@ -182,6 +211,20 @@ describe('parseChatConfigForm', () => {
     expect(result.errors.accountId).toBeDefined();
     expect(result.errors.apiToken).toBeDefined();
     expect(result.errors.model).toBeDefined();
+    expect(result.config.accountId).toBe('');
+  });
+
+  it('skips Cloudflare errors when parsing with requireCloudflare disabled', () => {
+    const result = parseChatConfigForm(
+      {
+        ...chatConfigToForm(DEFAULT_CHAT_CONFIG),
+        temperature: '0.5',
+      },
+      { requireCloudflare: false },
+    );
+
+    expect(result.errors).toEqual({});
+    expect(result.config.temperature).toBe(0.5);
     expect(result.config.accountId).toBe('');
   });
 });

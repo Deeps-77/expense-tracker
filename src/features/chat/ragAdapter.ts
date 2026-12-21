@@ -1,8 +1,13 @@
+import { loadLlmConfig, runLlmChat } from '@/features/llm';
+
+import { resolveChatBackend, type ChatBackend } from './backend';
 import { callWorkersAi } from './cloudflare';
-import { isChatConfigured, loadChatConfig } from './config';
+import { loadChatConfig } from './config';
 import { buildChatMessages } from './prompt';
 import { buildSpendingContext } from './snapshot';
 import { loadSpendingSnapshot } from './spendingData';
+
+export { resolveChatBackend, type ChatBackend } from './backend';
 
 export interface ChatMessage {
   id: string;
@@ -18,8 +23,8 @@ export interface ChatResponse {
 }
 
 /**
- * Plug-in interface for an AI backend. The default implementation uses
- * Cloudflare Workers AI with a locally built spending snapshot.
+ * Plug-in interface for an AI backend. The default implementation uses a
+ * local LLM when configured and Cloudflare Workers AI as the fallback.
  */
 export interface ChatRagProvider {
   sendMessage(
@@ -28,14 +33,23 @@ export interface ChatRagProvider {
   ): Promise<ChatResponse>;
 }
 
-/** Raised when the Cloudflare config is missing or invalid. */
+/** Raised when neither a local LLM nor Cloudflare is configured. */
 export class ChatNotConfiguredError extends Error {
   constructor() {
     super(
-      'AI assistant is not set up yet. Open AI settings to add your Cloudflare Workers AI details.',
+      'AI assistant is not set up yet. Open Local LLM settings to connect Ollama, or AI settings to use Cloudflare Workers AI.',
     );
     this.name = 'ChatNotConfiguredError';
   }
+}
+
+/** Returns the backend Chat will use, or null when nothing is configured. */
+export async function getChatBackend(): Promise<ChatBackend | null> {
+  const [config, llmConfig] = await Promise.all([
+    loadChatConfig(),
+    loadLlmConfig(),
+  ]);
+  return resolveChatBackend(config, llmConfig);
 }
 
 export const chatRagProvider: ChatRagProvider = {
@@ -45,8 +59,12 @@ export const chatRagProvider: ChatRagProvider = {
       throw new Error('Type a question first.');
     }
 
-    const config = await loadChatConfig();
-    if (!isChatConfigured(config)) {
+    const [config, llmConfig] = await Promise.all([
+      loadChatConfig(),
+      loadLlmConfig(),
+    ]);
+    const backend = resolveChatBackend(config, llmConfig);
+    if (!backend) {
       throw new ChatNotConfiguredError();
     }
 
@@ -63,14 +81,21 @@ export const chatRagProvider: ChatRagProvider = {
       context,
     });
 
-    const text = await callWorkersAi({
-      accountId: config.accountId,
-      apiToken: config.apiToken,
-      model: config.model,
-      temperature: config.temperature,
-      maxTokens: config.maxTokens,
-      messages,
-    });
+    const text =
+      backend === 'local'
+        ? await runLlmChat(llmConfig, {
+            messages,
+            temperature: config.temperature,
+            maxTokens: config.maxTokens,
+          })
+        : await callWorkersAi({
+            accountId: config.accountId,
+            apiToken: config.apiToken,
+            model: config.model,
+            temperature: config.temperature,
+            maxTokens: config.maxTokens,
+            messages,
+          });
 
     return { text };
   },

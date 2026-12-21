@@ -244,6 +244,16 @@ export default function RootLayout() {
             headerShadowVisible: false,
           }}
         />
+        <Stack.Screen
+          name="llm-settings"
+          options={{
+            headerShown: true,
+            title: 'Local LLM',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
       </Stack>
     </>
   );

@@ -28,6 +28,8 @@ import {
   type ChatConfigErrors,
   type ChatConfigFormValues,
 } from '@/features/chat/config';
+import { loadLlmConfig } from '@/features/llm/config';
+import { isLlmConfigured } from '@/features/llm/configSchema';
 import { colors, radius, spacing, typography } from '@/ui/theme';
 
 interface FieldProps {
@@ -100,14 +102,18 @@ export default function ChatSettingsScreen() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [stored, setStored] = useState(false);
   const [showToken, setShowToken] = useState(false);
+  const [localLlmActive, setLocalLlmActive] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
 
-    loadChatConfig()
-      .then((config) => {
+    Promise.all([loadChatConfig(), loadLlmConfig().catch(() => null)])
+      .then(([config, llmConfig]) => {
         if (cancelled) return;
         setForm(chatConfigToForm(config));
+        setLocalLlmActive(
+          llmConfig ? isLlmConfigured(llmConfig) : false,
+        );
         setStored(
           isChatConfigured(config) ||
             config.accountId.length > 0 ||
@@ -148,7 +154,9 @@ export default function ChatSettingsScreen() {
   const handleSave = async () => {
     if (saving) return;
 
-    const parsed = parseChatConfigForm(form);
+    const parsed = parseChatConfigForm(form, {
+      requireCloudflare: !localLlmActive,
+    });
     if (Object.keys(parsed.errors).length > 0) {
       setErrors(parsed.errors);
       setSaveError('Fix the highlighted fields before saving.');
@@ -245,11 +253,45 @@ export default function ChatSettingsScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
         <Text style={styles.intro}>
-          Connect your own Cloudflare Workers AI account. Credentials and
-          options are stored on this device only.
+          Tune the finance assistant and optionally connect Cloudflare Workers
+          AI as a fallback. A local LLM configured in Local LLM settings is used
+          first.
         </Text>
 
-        <Text style={styles.sectionLabel}>Cloudflare Workers AI</Text>
+        <Text style={styles.sectionLabel}>Local LLM</Text>
+        <View style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open Local LLM settings"
+            onPress={() => router.push('/llm-settings')}
+            style={({ pressed }) => [
+              styles.linkRow,
+              pressed && styles.linkRowPressed,
+            ]}>
+            <View style={styles.linkIconCircle}>
+              <Ionicons
+                name="hardware-chip-outline"
+                size={18}
+                color={colors.primary}
+              />
+            </View>
+            <View style={styles.linkText}>
+              <Text style={styles.label}>Local LLM (Ollama)</Text>
+              <Text style={styles.hint}>
+                {localLlmActive
+                  ? 'Configured. Chat uses this before Cloudflare.'
+                  : 'Connect Ollama or an OpenAI-compatible server.'}
+              </Text>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+        </View>
+
+        <Text style={styles.sectionLabel}>Cloudflare Workers AI (fallback)</Text>
         <View style={styles.card}>
           <Field
             label="Cloudflare account ID"
@@ -389,7 +431,8 @@ export default function ChatSettingsScreen() {
             data — account balances, net worth, monthly income and category
             totals, current budgets, savings goals and, if enabled, recent
             transactions — and sends it with your question and recent chat
-            messages to Cloudflare Workers AI. Transaction notes stay on this
+            messages to your active provider: a configured local LLM first,
+            otherwise Cloudflare Workers AI. Transaction notes stay on this
             device unless you turn them on above. The API token is stored only
             in the app&apos;s local database and is sent only to Cloudflare.
           </Text>
@@ -433,7 +476,7 @@ export default function ChatSettingsScreen() {
 
         <Text style={styles.footnote}>
           Chat messages are kept in memory only and clear when the app restarts.
-          Usage counts against your Cloudflare Workers AI free-tier allowance.
+          Cloudflare usage counts against your Workers AI free-tier allowance.
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -508,6 +551,26 @@ const styles = StyleSheet.create({
   divider: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: colors.border,
+  },
+  linkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  linkRowPressed: {
+    opacity: 0.6,
+  },
+  linkIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  linkText: {
+    flex: 1,
+    gap: 2,
   },
   field: {
     gap: 4,

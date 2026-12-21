@@ -45,7 +45,8 @@ Install **Expo Go** on an Android phone and scan the QR code. No Android Studio 
 - **Budgets** — the Budgets tab picks a month and shows spend against the overall monthly limit, with a progress bar that turns amber at 80% and red when over. Category and account budgets appear as breakdowns when set, and Home shows an alert card when you are near or over. A budget keeps its currency, and transfers/investments never count as spending. The budget form also supports carrying leftover into the next month.
 - **Savings goals** — create a goal from the Budgets tab with a target, icon, and optional emergency-fund flag. Add contributions as you save; progress is shown on the Budgets tab and the goal flips to *achieved* when fully funded.
 - **CSV export** — **Settings → Export CSV** builds a spreadsheet of every transaction or the current month and opens the Android share sheet. The file is written to the app cache; nothing is uploaded.
-- **Daily reminder** — **Settings → Daily reminder** schedules one local notification per day. Android 13+ asks for notification permission on first save; no account or server is involved.
+- **Daily reminder** - **Settings → Daily reminder** schedules one local notification per day. Android 13+ asks for notification permission on first save; no account or server is involved.
+- **Local LLM** - **Settings → Local LLM** connects Ollama or an OpenAI-compatible server (LM Studio, llama.cpp, vLLM, LocalAI, OpenAI, and others). Enter the server URL, optional password / API key, and model; load the server's installed models and test the connection. Chat uses the local model first and falls back to Cloudflare Workers AI when no local LLM is configured. On a computer, use its LAN IP (for example `http://192.168.1.20:11434`) and make sure Ollama listens on `0.0.0.0`. Android builds allow cleartext HTTP for LAN servers; keep them on a trusted network or put HTTPS in front when exposing them.
 
 All deletes are soft (`deleted_at`), so nothing is physically removed — that keeps the door open for sync and tombstones later.
 
@@ -74,6 +75,8 @@ npm run build:apk
 The first build asks EAS to generate an Android keystore — accept it and let EAS store the credentials. When the build finishes, open the printed URL, download the `.apk`, and install it on an Android phone (allow "install unknown apps" if prompted). `eas.json` defines the `preview` profile as an APK and the `production` profile as an AAB for Google Play.
 
 Android builds are restricted to `arm64-v8a` via the `expo-build-properties` plugin in `app.json`, keeping the APK smaller. Install it on a physical 64-bit ARM phone; it will not run on x86/x86_64 emulators.
+
+Release builds also enable cleartext HTTP (`usesCleartextTraffic`) so the app can reach local Ollama and OpenAI-compatible servers on your LAN. Keep those servers on a trusted network; use HTTPS if exposing them beyond it.
 
 ## Collaborating
 
@@ -110,7 +113,10 @@ src/
     budgets.tsx               # monthly budget progress + savings goals
     (tabs)/insights.tsx       # category donut, daily trend, cashflow trend, net worth, by-account
     goal-form.tsx             # create/edit savings goal + contributions
-    settings.tsx              # preferences, import/export, reminders, app info
+    settings.tsx              # preferences, Local LLM, import/export, reminders, app info
+    llm-settings.tsx          # Ollama / OpenAI-compatible URL, auth, model list, test
+    chat-settings.tsx         # Cloudflare fallback + assistant answer tuning
+    (tabs)/chat.tsx           # spending assistant chat
     account-form.tsx          # add/edit/archive an account
     add.tsx                   # add expense/income/transfer modal
     edit/[id].tsx             # edit/delete an entry modal
@@ -159,6 +165,10 @@ src/
     reminders/useReminderSettings.ts
     reminders/notifications.ts # local notification scheduling + permission
     reminders/ReminderForm.tsx
+    llm/configSchema.ts       # pure local LLM config validation
+    llm/config.ts             # persisted local LLM connection
+    llm/client.ts             # Ollama + OpenAI-compatible model list/chat client
+    chat/ragAdapter.ts        # spending snapshot + local/Cloudflare selection
   lib/
     money.ts                  # parse/format integer minor units
     dates.ts                  # local calendar-date helpers

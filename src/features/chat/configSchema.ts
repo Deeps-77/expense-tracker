@@ -176,40 +176,56 @@ function validateRange(
   return null;
 }
 
+export interface ValidateChatConfigOptions {
+  /**
+   * When false, the Cloudflare block may be omitted entirely. This lets a
+   * local-LLM user save answer tuning without entering Cloudflare details.
+   * A partially filled Cloudflare block is still validated.
+   */
+  requireCloudflare?: boolean;
+}
+
 /** Field-level validation. An empty object means the config is usable. */
-export function validateChatConfig(config: ChatConfig): ChatConfigErrors {
+export function validateChatConfig(
+  config: ChatConfig,
+  options: ValidateChatConfigOptions = {},
+): ChatConfigErrors {
   const errors: ChatConfigErrors = {};
 
   const accountId = config.accountId.trim();
-  if (!accountId) {
-    errors.accountId = 'Enter your Cloudflare account ID.';
-  } else if (!/^[A-Za-z0-9_-]+$/.test(accountId)) {
-    errors.accountId =
-      'Account ID can only contain letters, numbers, dashes, and underscores.';
-  }
-
   const apiToken = config.apiToken.trim();
-  if (!apiToken) {
-    errors.apiToken = 'Enter a Cloudflare API token.';
-  } else if (/\s/.test(apiToken)) {
-    errors.apiToken = 'API token cannot contain spaces.';
-  }
-
   const model = config.model.trim();
-  const [namespace, ...rest] = model.split('/');
-  const validModel =
-    rest.length > 0 &&
-    /^@[A-Za-z0-9_.-]+$/.test(namespace ?? '') &&
-    rest.every(
-      (segment) =>
-        segment !== '.' &&
-        segment !== '..' &&
-        /^[A-Za-z0-9_.:-]+$/.test(segment),
-    );
-  if (!model) {
-    errors.model = 'Enter a Workers AI model ID.';
-  } else if (!validModel) {
-    errors.model = `Use a model ID such as ${CHAT_MODEL_PLACEHOLDER}.`;
+  const hasCloudflareDetails = Boolean(accountId || apiToken || model);
+
+  if (options.requireCloudflare !== false || hasCloudflareDetails) {
+    if (!accountId) {
+      errors.accountId = 'Enter your Cloudflare account ID.';
+    } else if (!/^[A-Za-z0-9_-]+$/.test(accountId)) {
+      errors.accountId =
+        'Account ID can only contain letters, numbers, dashes, and underscores.';
+    }
+
+    if (!apiToken) {
+      errors.apiToken = 'Enter a Cloudflare API token.';
+    } else if (/\s/.test(apiToken)) {
+      errors.apiToken = 'API token cannot contain spaces.';
+    }
+
+    const [namespace, ...rest] = model.split('/');
+    const validModel =
+      rest.length > 0 &&
+      /^@[A-Za-z0-9_.-]+$/.test(namespace ?? '') &&
+      rest.every(
+        (segment) =>
+          segment !== '.' &&
+          segment !== '..' &&
+          /^[A-Za-z0-9_.:-]+$/.test(segment),
+      );
+    if (!model) {
+      errors.model = 'Enter a Workers AI model ID.';
+    } else if (!validModel) {
+      errors.model = `Use a model ID such as ${CHAT_MODEL_PLACEHOLDER}.`;
+    }
   }
 
   const temperatureError = validateRange(
@@ -313,6 +329,7 @@ export interface ParseChatConfigFormResult {
  */
 export function parseChatConfigForm(
   values: ChatConfigFormValues,
+  options: ValidateChatConfigOptions = {},
 ): ParseChatConfigFormResult {
   const errors: ChatConfigErrors = {};
 
@@ -347,7 +364,7 @@ export function parseChatConfigForm(
     includeNotes: Boolean(values.includeNotes),
   };
 
-  const validation = validateChatConfig(config);
+  const validation = validateChatConfig(config, options);
   for (const [key, message] of Object.entries(validation) as [
     keyof ChatConfig,
     string,
