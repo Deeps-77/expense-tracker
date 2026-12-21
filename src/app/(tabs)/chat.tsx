@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -12,17 +13,26 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { isChatConfigured, loadChatConfig } from '@/features/chat/config';
 import {
+  ChatNotConfiguredError,
   chatRagProvider,
   type ChatMessage,
 } from '@/features/chat/ragAdapter';
 import { colors, radius, spacing, typography } from '@/ui/theme';
+
+const SUGGESTIONS = [
+  'Where did my money go this month?',
+  'How am I doing on my budgets?',
+  'Compare this month with last month',
+] as const;
 
 let messageSeq = 0;
 
 function createChatMessage(
   role: ChatMessage['role'],
   text: string,
+  isError = false,
 ): ChatMessage {
   messageSeq += 1;
   return {
@@ -30,6 +40,7 @@ function createChatMessage(
     role,
     text,
     createdAt: Date.now(),
+    ...(isError ? { isError: true } : {}),
   };
 }
 
@@ -39,10 +50,36 @@ export default function ChatScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [configured, setConfigured] = useState<boolean | null>(null);
 
-  const send = async () => {
-    const prompt = input.trim();
+  // Re-check the saved config every time the tab gains focus, so returning
+  // from AI settings immediately enables or disables the composer.
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+
+      loadChatConfig()
+        .then((config) => {
+          if (!cancelled) setConfigured(isChatConfigured(config));
+        })
+        .catch(() => {
+          if (!cancelled) setConfigured(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }, []),
+  );
+
+  const send = async (override?: string) => {
+    const prompt = (override ?? input).trim();
     if (!prompt || sending) return;
+
+    if (configured !== true) {
+      router.push('/chat-settings');
+      return;
+    }
 
     const userMessage = createChatMessage('user', prompt);
     const nextHistory = [...messages, userMessage];
@@ -57,6 +94,9 @@ export default function ChatScreen() {
         createChatMessage('assistant', reply.text),
       ]);
     } catch (reason: unknown) {
+      if (reason instanceof ChatNotConfiguredError) {
+        setConfigured(false);
+      }
       setMessages((prev) => [
         ...prev,
         createChatMessage(
@@ -64,6 +104,7 @@ export default function ChatScreen() {
           reason instanceof Error
             ? reason.message
             : 'Could not generate a response right now.',
+          true,
         ),
       ]);
     } finally {
@@ -71,91 +112,175 @@ export default function ChatScreen() {
     }
   };
 
-  const canSend = input.trim().length > 0 && !sending;
+  const canSend = input.trim().length > 0 && !sending && configured === true;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior="padding">
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <View style={styles.header}>
           <Text style={styles.title}>Chat</Text>
-          {messages.length > 0 ? (
+          <View style={styles.headerActions}>
+            {messages.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear chat"
+                onPress={() => setMessages([])}
+                style={({ pressed }) => [
+                  styles.clearButton,
+                  pressed && styles.clearButtonPressed,
+                ]}>
+                <Text style={styles.clearButtonText}>Clear</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Clear chat"
-              onPress={() => setMessages([])}
+              accessibilityLabel="AI assistant settings"
+              onPress={() => router.push('/chat-settings')}
               style={({ pressed }) => [
-                styles.clearButton,
+                styles.settingsButton,
                 pressed && styles.clearButtonPressed,
               ]}>
-              <Text style={styles.clearButtonText}>Clear</Text>
+              <Ionicons
+                name="settings-outline"
+                size={18}
+                color={colors.textMuted}
+              />
             </Pressable>
-          ) : null}
+          </View>
         </View>
 
-        <FlatList
-          ref={listRef}
-          style={styles.flex}
-          data={messages}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={[
-            styles.messageList,
-            messages.length === 0 && styles.emptyList,
-          ]}
-          keyboardShouldPersistTaps="handled"
-          onContentSizeChange={() => {
-            if (messages.length > 0) {
-              listRef.current?.scrollToEnd({ animated: true });
-            }
-          }}
-          renderItem={({ item }) => {
-            const isUser = item.role === 'user';
-            return (
-              <View
-                style={[
-                  styles.bubble,
-                  isUser ? styles.bubbleUser : styles.bubbleBot,
+        {configured === null ? (
+          <View style={styles.centered}>
+            <ActivityIndicator color={colors.primary} />
+          </View>
+        ) : configured === false ? (
+          <View style={styles.centered}>
+            <View style={styles.setupCard}>
+              <View style={styles.setupIcon}>
+                <Ionicons
+                  name="sparkles-outline"
+                  size={26}
+                  color={colors.primary}
+                />
+              </View>
+              <Text style={styles.setupTitle}>Connect your AI assistant</Text>
+              <Text style={styles.setupBody}>
+                Add your Cloudflare Workers AI account ID, API token, and model
+                to ask questions about your spending. Everything is stored on
+                this device.
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open AI settings"
+                onPress={() => router.push('/chat-settings')}
+                style={({ pressed }) => [
+                  styles.setupButton,
+                  pressed && styles.sendButtonPressed,
                 ]}>
-                <Text
-                  style={[
-                    styles.bubbleText,
-                    isUser ? styles.bubbleTextUser : styles.bubbleTextBot,
-                  ]}>
-                  {item.text}
-                </Text>
-              </View>
-            );
-          }}
-          ListEmptyComponent={
-            <View style={styles.emptyState}>
-              <Ionicons
-                name="chatbubble-ellipses-outline"
-                size={32}
-                color={colors.border}
-              />
-              <Text style={styles.emptyText}>Start a conversation</Text>
+                <Text style={styles.setupButtonText}>Open AI settings</Text>
+              </Pressable>
+              <Text style={styles.setupPrivacy}>
+                Only a spending summary and your messages are sent to
+                Cloudflare.
+              </Text>
             </View>
-          }
-          ListFooterComponent={
-            sending ? (
-              <View style={styles.typingRow}>
-                <ActivityIndicator size="small" color={colors.primary} />
-                <Text style={styles.typingText}>Thinking…</Text>
+          </View>
+        ) : (
+          <FlatList
+            ref={listRef}
+            style={styles.flex}
+            data={messages}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={[
+              styles.messageList,
+              messages.length === 0 && styles.emptyList,
+            ]}
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={() => {
+              if (messages.length > 0) {
+                listRef.current?.scrollToEnd({ animated: true });
+              }
+            }}
+            renderItem={({ item }) => {
+              const isUser = item.role === 'user';
+              return (
+                <View
+                  style={[
+                    styles.bubble,
+                    isUser ? styles.bubbleUser : styles.bubbleBot,
+                    item.isError && styles.bubbleError,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.bubbleText,
+                      isUser ? styles.bubbleTextUser : styles.bubbleTextBot,
+                      item.isError && styles.bubbleTextError,
+                    ]}>
+                    {item.text}
+                  </Text>
+                </View>
+              );
+            }}
+            ListEmptyComponent={
+              <View style={styles.emptyState}>
+                <Ionicons
+                  name="chatbubble-ellipses-outline"
+                  size={32}
+                  color={colors.border}
+                />
+                <Text style={styles.emptyTitle}>Ask about your spending</Text>
+                <Text style={styles.emptyText}>
+                  Answers use your accounts, budgets, goals, and recent activity
+                  from this device.
+                </Text>
+                <View style={styles.suggestionList}>
+                  {SUGGESTIONS.map((suggestion) => (
+                    <Pressable
+                      key={suggestion}
+                      accessibilityRole="button"
+                      accessibilityLabel={suggestion}
+                      disabled={sending}
+                      onPress={() => {
+                        void send(suggestion);
+                      }}
+                      style={({ pressed }) => [
+                        styles.suggestionChip,
+                        pressed && styles.suggestionChipPressed,
+                      ]}>
+                      <Text style={styles.suggestionText}>{suggestion}</Text>
+                    </Pressable>
+                  ))}
+                </View>
               </View>
-            ) : undefined
-          }
-        />
+            }
+            ListFooterComponent={
+              sending ? (
+                <View style={styles.typingRow}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={styles.typingText}>Thinking…</Text>
+                </View>
+              ) : undefined
+            }
+          />
+        )}
 
         <View style={styles.composerBar}>
           <TextInput
             value={input}
             onChangeText={setInput}
-            placeholder="Message…"
+            editable={configured === true}
+            placeholder={
+              configured === false
+                ? 'Set up AI to start chatting…'
+                : 'Ask about your spending…'
+            }
             placeholderTextColor={colors.textMuted}
             multiline
             maxLength={1000}
-            style={styles.input}
+            style={[
+              styles.input,
+              configured !== true && styles.inputDisabled,
+            ]}
             accessibilityLabel="Chat message"
           />
           <Pressable
@@ -186,6 +311,12 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
+  centered: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xl,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -195,6 +326,11 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
     backgroundColor: colors.surface,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   title: {
     fontSize: typography.title,
@@ -211,10 +347,70 @@ const styles = StyleSheet.create({
   clearButtonPressed: {
     opacity: 0.7,
   },
+  settingsButton: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceMuted,
+  },
   clearButtonText: {
     fontSize: typography.caption,
     fontWeight: '600',
     color: colors.textMuted,
+  },
+  setupCard: {
+    width: '100%',
+    maxWidth: 420,
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    padding: spacing.xl,
+    gap: spacing.sm,
+  },
+  setupIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.xs,
+  },
+  setupTitle: {
+    fontSize: typography.heading,
+    fontWeight: '700',
+    color: colors.text,
+    textAlign: 'center',
+  },
+  setupBody: {
+    fontSize: typography.body,
+    color: colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  setupButton: {
+    marginTop: spacing.sm,
+    backgroundColor: colors.primary,
+    borderRadius: radius.md,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.xl,
+    alignItems: 'center',
+  },
+  setupButtonText: {
+    color: colors.white,
+    fontSize: typography.body,
+    fontWeight: '700',
+  },
+  setupPrivacy: {
+    marginTop: spacing.xs,
+    fontSize: typography.caption,
+    color: colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 18,
   },
   messageList: {
     padding: spacing.lg,
@@ -228,10 +424,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+  },
+  emptyTitle: {
+    marginTop: spacing.xs,
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.text,
   },
   emptyText: {
-    fontSize: typography.body,
+    fontSize: typography.caption,
     color: colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 18,
+    maxWidth: 320,
+  },
+  suggestionList: {
+    marginTop: spacing.md,
+    gap: spacing.xs,
+    alignItems: 'center',
+  },
+  suggestionChip: {
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  suggestionChipPressed: {
+    backgroundColor: colors.primarySoft,
+  },
+  suggestionText: {
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.primary,
   },
   bubble: {
     maxWidth: '82%',
@@ -251,6 +478,10 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderBottomLeftRadius: 4,
   },
+  bubbleError: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
   bubbleText: {
     fontSize: typography.body,
     lineHeight: 21,
@@ -260,6 +491,9 @@ const styles = StyleSheet.create({
   },
   bubbleTextBot: {
     color: colors.text,
+  },
+  bubbleTextError: {
+    color: colors.danger,
   },
   typingRow: {
     flexDirection: 'row',
@@ -293,6 +527,9 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     fontSize: typography.body,
     color: colors.text,
+  },
+  inputDisabled: {
+    opacity: 0.6,
   },
   sendButton: {
     width: 40,
