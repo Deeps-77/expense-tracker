@@ -3,16 +3,22 @@ name: CI
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
     name: Lint, Typecheck & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     env:
       EXPO_NO_TELEMETRY: '1'

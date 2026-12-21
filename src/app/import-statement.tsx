@@ -23,9 +23,9 @@ import { ColumnMapper } from '@/features/statements/components/ColumnMapper';
 import {
   detectStatementFormat,
   parseStatementFile,
-  preparePdfImport,
+  preparePdfImportWithAiFallback,
   statementFromPdfMapping,
-  type PdfImportPreparation,
+  type PdfAiImportPreparation,
 } from '@/features/statements/parseStatement';
 import {
   buildRowsFromMapping,
@@ -71,7 +71,10 @@ export default function ImportStatementScreen() {
   const [error, setError] = useState<string | null>(null);
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [pdfPreparation, setPdfPreparation] =
-    useState<PdfImportPreparation | null>(null);
+    useState<PdfAiImportPreparation | null>(null);
+  const [extractionSource, setExtractionSource] = useState<'ai' | 'template'>(
+    'template',
+  );
   const [columnMapping, setColumnMapping] = useState<
     Record<string, PdfColumnRole>
   >({});
@@ -149,6 +152,31 @@ export default function ImportStatementScreen() {
     );
   }, [pdfPreparation, showMapping, columnMapping]);
 
+  const switchToTemplateFallback = () => {
+    if (!pdfPreparation) return;
+    const fallback = pdfPreparation.fallbackStatement;
+    setExtractionSource('template');
+    setParsed(fallback);
+    setExpenses(fallback.expenses);
+    setError(
+      fallback.expenses.length === 0
+        ? 'No transaction rows could be extracted automatically. Map the columns below.'
+        : null,
+    );
+    if (fallback.expenses.length === 0) {
+      setShowMapping(true);
+    }
+  };
+
+  const switchToAiResult = () => {
+    if (!pdfPreparation?.aiStatement) return;
+    setExtractionSource('ai');
+    setShowMapping(false);
+    setParsed(pdfPreparation.aiStatement);
+    setExpenses(pdfPreparation.aiStatement.expenses);
+    setError(null);
+  };
+
   const openMappingPanel = () => {
     if (!pdfPreparation) return;
     setColumnMapping(pdfPreparation.mapping);
@@ -192,6 +220,7 @@ export default function ImportStatementScreen() {
         importCurrency,
         parsed?.pdfDiagnostics,
       );
+      setExtractionSource('template');
       setParsed(statement);
       setExpenses(statement.expenses);
       setShowMapping(false);
@@ -255,7 +284,7 @@ export default function ImportStatementScreen() {
         const templates = await loadPdfTemplates(activeAccount?.id).catch(
           () => [],
         );
-        const prep = await preparePdfImport(
+        const prep = await preparePdfImportWithAiFallback(
           content.bytes,
           existingCategories,
           importCurrency,
@@ -263,16 +292,19 @@ export default function ImportStatementScreen() {
         );
         statement = prep.statement;
         setPdfPreparation(prep);
+        setExtractionSource(prep.extractionSource);
         setColumnMapping(prep.mapping);
         const diag = statement.pdfDiagnostics;
         setShowMapping(
-          prep.template == null &&
+          prep.extractionSource === 'template' &&
+            prep.template == null &&
             (statement.expenses.length === 0 ||
               !diag?.headerFound ||
               diag.confidence < 0.6),
         );
       } else {
         setPdfPreparation(null);
+        setExtractionSource('template');
         setShowMapping(false);
         statement = await parseStatementFile(
           {
@@ -285,6 +317,7 @@ export default function ImportStatementScreen() {
         );
       }
 
+      setExtractionSource('template');
       setParsed(statement);
       setExpenses(statement.expenses);
 
@@ -639,16 +672,53 @@ export default function ImportStatementScreen() {
                 ) : null}
 
                 {pdfPreparation && parsed.format === 'pdf' ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={openMappingPanel}
-                    hitSlop={8}>
-                    <Text style={styles.adjustColumnsText}>
-                      {pdfPreparation.template
-                        ? `Template “${pdfPreparation.template.name}” applied — Adjust columns`
-                        : 'Adjust columns'}
-                    </Text>
-                  </Pressable>
+                  <View style={styles.pdfSourceSection}>
+                    {extractionSource === 'ai' ? (
+                      <View style={styles.pdfSourceRow}>
+                        <Text style={styles.pdfSourceBadge}>
+                          {`AI (${pdfPreparation.aiModel ?? 'LLM'})`}
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={switchToTemplateFallback}
+                          hitSlop={8}>
+                          <Text style={styles.adjustColumnsText}>
+                            Use template mapping instead
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <>
+                        {pdfPreparation.aiFallbackReason ? (
+                          <Text style={styles.fallbackHint}>
+                            {`AI skipped (${pdfPreparation.aiFallbackReason}) — using template mapping.`}
+                          </Text>
+                        ) : null}
+                        <View style={styles.pdfSourceRow}>
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={openMappingPanel}
+                            hitSlop={8}>
+                            <Text style={styles.adjustColumnsText}>
+                              {pdfPreparation.template
+                                ? `Template “${pdfPreparation.template.name}” applied — Adjust columns`
+                                : 'Adjust columns'}
+                            </Text>
+                          </Pressable>
+                          {pdfPreparation.aiStatement ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={switchToAiResult}
+                              hitSlop={8}>
+                              <Text style={styles.adjustColumnsText}>
+                                Switch to AI
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      </>
+                    )}
+                  </View>
                 ) : null}
               </View>
             ) : null}
@@ -1069,6 +1139,26 @@ const styles = StyleSheet.create({
     color: colors.white,
     fontSize: typography.body,
     fontWeight: '700',
+  },
+  pdfSourceSection: {
+    marginTop: spacing.xs,
+    gap: spacing.xs,
+  },
+  pdfSourceRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  pdfSourceBadge: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primary,
+    backgroundColor: colors.primarySoft,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
   },
   adjustColumnsText: {
     fontSize: typography.caption,

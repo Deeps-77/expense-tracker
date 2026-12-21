@@ -307,10 +307,21 @@ export function extractOllamaText(payload: unknown): string | null {
   const record = payload as Record<string, unknown>;
 
   if (record.message && typeof record.message === 'object') {
-    const content = contentToText(
-      (record.message as { content?: unknown }).content,
-    );
+    const msg = record.message as {
+      content?: unknown;
+      thinking?: unknown;
+      reasoning?: unknown;
+      reasoning_content?: unknown;
+    };
+    const content = contentToText(msg.content);
     if (content) return content;
+    const response = contentToText(record.response);
+    if (response) return response;
+    const reasoning =
+      contentToText(msg.thinking) ??
+      contentToText(msg.reasoning) ??
+      contentToText(msg.reasoning_content);
+    if (reasoning) return reasoning;
   }
 
   const response = contentToText(record.response);
@@ -330,10 +341,21 @@ export function extractOpenAiText(payload: unknown): string | null {
   const record = first as Record<string, unknown>;
 
   if (record.message && typeof record.message === 'object') {
-    const content = contentToText(
-      (record.message as { content?: unknown }).content,
-    );
+    const msg = record.message as {
+      content?: unknown;
+      reasoning?: unknown;
+      reasoning_content?: unknown;
+      thinking?: unknown;
+    };
+    const content = contentToText(msg.content);
     if (content) return content;
+    const text = contentToText(record.text);
+    if (text) return text;
+    return (
+      contentToText(msg.reasoning) ??
+      contentToText(msg.reasoning_content) ??
+      contentToText(msg.thinking)
+    );
   }
 
   return contentToText(record.text);
@@ -522,7 +544,7 @@ export async function testLlmConnection(
         { role: 'user', content: 'Reply with the single word OK.' },
       ],
       temperature: 0,
-      maxTokens: 8,
+      maxTokens: 128,
       fetchImpl: options.fetchImpl,
       timeoutMs: options.timeoutMs,
     });

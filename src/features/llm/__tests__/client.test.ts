@@ -378,7 +378,7 @@ describe('testLlmConnection', () => {
       'http://192.168.1.20:11434/api/chat',
     ]);
     const chatBody = JSON.parse(String(calls[1]?.init?.body));
-    expect(chatBody.options.num_predict).toBe(8);
+    expect(chatBody.options.num_predict).toBe(128);
   });
 
   it('fails before chat when the model is not installed', async () => {
@@ -401,5 +401,20 @@ describe('testLlmConnection', () => {
     await expect(
       testLlmConnection(ollamaConfig(), { fetchImpl }),
     ).rejects.toThrow(/Connected to the server, but the model test failed/);
+  });
+
+  it('extracts thinking/reasoning replies when content is empty on reasoning models', () => {
+    expect(
+      extractOllamaText({
+        message: { role: 'assistant', content: '', thinking: 'Thinking... OK' },
+      }),
+    ).toBe('Thinking... OK');
+    expect(
+      extractOpenAiText({
+        choices: [
+          { message: { role: 'assistant', content: '', reasoning: 'OK' } },
+        ],
+      }),
+    ).toBe('OK');
   });
 });
