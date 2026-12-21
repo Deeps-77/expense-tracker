@@ -105,7 +105,7 @@ src/
     (tabs)/index.tsx          # Home: net worth, month cashflow, accounts, recent
     (tabs)/accounts.tsx       # accounts, balances, net worth, archive
     (tabs)/transactions.tsx   # ledger with type/account/category filters
-    (tabs)/budgets.tsx        # monthly budget progress + savings goals
+    budgets.tsx               # monthly budget progress + savings goals
     (tabs)/insights.tsx       # category donut, daily trend, cashflow trend, net worth, by-account
     goal-form.tsx             # create/edit savings goal + contributions
     settings.tsx              # preferences, import/export, reminders, app info
