@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -14,10 +15,17 @@ import {
 import type { Account } from '@/db/schema';
 import {
   ACCOUNT_TYPES,
+  accountOpeningBalancesQuery,
   accountTypeOption,
+  softDeleteAccountOpeningBalanceForMonth,
   type AccountType,
 } from '@/features/accounts/repository';
 import { CURRENCY_OPTIONS } from '@/lib/constants';
+import {
+  currentMonthKey,
+  formatMonthLabel,
+  shiftMonthKey,
+} from '@/lib/dates';
 import {
   AMOUNT_ERROR_MESSAGES,
   formatAmountInput,
@@ -31,6 +39,9 @@ export interface AccountFormValues {
   institution: string;
   currency: string;
   openingBalanceMinor: number;
+  openingBalanceDate: string | null;
+  openingMonth: string;
+  openingAmountEntered: boolean;
   creditLimitMinor: number | null;
 }
 
@@ -59,9 +70,27 @@ export function AccountForm({
   );
   const [institution, setInstitution] = useState(initial?.institution ?? '');
   const [currency, setCurrency] = useState(initial?.currency ?? defaultCurrency);
+  const [openingMonth, setOpeningMonth] = useState<string>(
+    () => initial?.openingBalanceDate?.slice(0, 7) ?? currentMonthKey(),
+  );
+  const { data: savedOpeningData } = useLiveQuery(
+    accountOpeningBalancesQuery(initial?.id ?? '__none__'),
+    [initial?.id],
+  );
+  const savedOpeningBalances = initial ? (savedOpeningData ?? []) : [];
+
   const [openingAmount, setOpeningAmount] = useState(() =>
     initial ? formatAmountInput(Math.abs(initial.openingBalanceMinor)) : '',
   );
+
+  const switchOpeningMonth = (nextMonth: string) => {
+    setOpeningMonth(nextMonth);
+    const match = savedOpeningBalances.find((row) => row.month === nextMonth);
+    setOpeningAmount(
+      match ? formatAmountInput(Math.abs(match.amountMinor)) : '',
+    );
+    if (error) setError(null);
+  };
   const [creditLimit, setCreditLimit] = useState(() =>
     initial?.creditLimitMinor
       ? formatAmountInput(initial.creditLimitMinor)
@@ -114,6 +143,9 @@ export function AccountForm({
         institution,
         currency,
         openingBalanceMinor,
+        openingBalanceDate: `${openingMonth}-01`,
+        openingMonth,
+        openingAmountEntered: openingAmount.trim().length > 0,
         creditLimitMinor,
       });
     } catch (reason: unknown) {
@@ -230,14 +262,29 @@ export function AccountForm({
             );
           })}
         </View>
-        <Text style={styles.hint}>
-          An account keeps one currency. Amounts are never converted between
-          accounts.
-        </Text>
 
         <Text style={styles.sectionLabel}>
-          {isLiability ? 'Amount owed' : 'Opening balance'} ({currency})
+          {isLiability
+            ? `Amount owed for ${formatMonthLabel(openingMonth)} (${currency})`
+            : `Opening balance for ${formatMonthLabel(openingMonth)} (${currency})`}
         </Text>
+        <View style={styles.monthBar}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Previous month"
+            onPress={() => switchOpeningMonth(shiftMonthKey(openingMonth, -1))}
+            style={styles.monthArrow}>
+            <Ionicons name="chevron-back" size={18} color={colors.text} />
+          </Pressable>
+          <Text style={styles.monthTitle}>{formatMonthLabel(openingMonth)}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Next month"
+            onPress={() => switchOpeningMonth(shiftMonthKey(openingMonth, 1))}
+            style={styles.monthArrow}>
+            <Ionicons name="chevron-forward" size={18} color={colors.text} />
+          </Pressable>
+        </View>
         <TextInput
           value={openingAmount}
           onChangeText={(value) => {
@@ -253,11 +300,47 @@ export function AccountForm({
             isLiability ? 'Amount owed' : 'Opening balance'
           }
         />
-        <Text style={styles.hint}>
-          {isLiability
-            ? 'Enter how much you currently owe. It is subtracted from net worth.'
-            : 'The balance before the transactions you are about to log.'}
-        </Text>
+
+        {savedOpeningBalances.length > 0 ? (
+          <View style={styles.savedOpeningList}>
+            {savedOpeningBalances.map((row) => (
+              <View key={row.id} style={styles.savedOpeningRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => switchOpeningMonth(row.month)}
+                  style={styles.savedOpeningInfo}>
+                  <Text style={styles.savedOpeningMonth}>
+                    {formatMonthLabel(row.month)}
+                  </Text>
+                  <Text style={styles.savedOpeningAmount}>
+                    {formatAmountInput(Math.abs(row.amountMinor))} {currency}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${formatMonthLabel(row.month)} opening balance`}
+                  onPress={() => {
+                    if (!initial) return;
+                    void softDeleteAccountOpeningBalanceForMonth(
+                      initial.id,
+                      row.month,
+                    ).then(() => {
+                      if (row.month === openingMonth) {
+                        setOpeningAmount('');
+                      }
+                    });
+                  }}
+                  hitSlop={8}>
+                  <Ionicons
+                    name="trash-outline"
+                    size={16}
+                    color={colors.danger}
+                  />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
 
         {type === 'credit_card' ? (
           <>
@@ -418,6 +501,62 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     fontSize: typography.body,
     color: colors.text,
+  },
+  monthBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginBottom: spacing.sm,
+  },
+  monthArrow: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  monthTitle: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  savedOpeningList: {
+    marginTop: spacing.sm,
+    gap: spacing.xs,
+  },
+  savedOpeningRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  savedOpeningInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginRight: spacing.md,
+  },
+  savedOpeningMonth: {
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  savedOpeningAmount: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.primary,
+    fontVariant: ['tabular-nums'],
   },
   currencyRow: {
     gap: spacing.sm,

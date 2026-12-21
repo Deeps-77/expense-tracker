@@ -149,6 +149,16 @@ export default function RootLayout() {
           }}
         />
         <Stack.Screen
+          name="budgets"
+          options={{
+            headerShown: true,
+            title: 'Budgets',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
           name="categories"
           options={{
             presentation: 'modal',
@@ -198,6 +208,47 @@ export default function RootLayout() {
             presentation: 'modal',
             headerShown: true,
             title: 'Import statement',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="statement-history"
+          options={{
+            headerShown: true,
+            title: 'Import history',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="goal-form"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Savings goal',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="chat-settings"
+          options={{
+            headerShown: true,
+            title: 'AI assistant',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="llm-settings"
+          options={{
+            headerShown: true,
+            title: 'Local LLM',
             headerTintColor: colors.text,
             headerStyle: { backgroundColor: colors.surface },
             headerShadowVisible: false,

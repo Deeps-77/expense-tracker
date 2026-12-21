@@ -116,12 +116,8 @@ function ReminderEditor({
       style={styles.flex}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}>
-      <Text style={styles.eyebrow}>Daily reminder</Text>
       <Text style={styles.title}>A nudge to log expenses</Text>
-      <Text style={styles.subtitle}>
-        One local notification a day. No account or server is involved, and
-        nothing leaves this device.
-      </Text>
+      
 
       <View style={styles.card}>
         <View style={[styles.row, styles.rowDivider]}>
@@ -217,12 +213,6 @@ function ReminderEditor({
           {saving ? 'Saving…' : 'Save reminder'}
         </Text>
       </Pressable>
-
-      <Text style={styles.footnote}>
-        Android may deliver repeating reminders a few minutes late when the
-        device is in power-saving mode. You can turn the reminder off here at
-        any time.
-      </Text>
     </ScrollView>
   );
 }

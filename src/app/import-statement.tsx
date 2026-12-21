@@ -23,9 +23,9 @@ import { ColumnMapper } from '@/features/statements/components/ColumnMapper';
 import {
   detectStatementFormat,
   parseStatementFile,
-  preparePdfImport,
+  preparePdfImportWithAiFallback,
   statementFromPdfMapping,
-  type PdfImportPreparation,
+  type PdfAiImportPreparation,
 } from '@/features/statements/parseStatement';
 import {
   buildRowsFromMapping,
@@ -71,7 +71,10 @@ export default function ImportStatementScreen() {
   const [error, setError] = useState<string | null>(null);
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [pdfPreparation, setPdfPreparation] =
-    useState<PdfImportPreparation | null>(null);
+    useState<PdfAiImportPreparation | null>(null);
+  const [extractionSource, setExtractionSource] = useState<'ai' | 'template'>(
+    'template',
+  );
   const [columnMapping, setColumnMapping] = useState<
     Record<string, PdfColumnRole>
   >({});
@@ -83,9 +86,46 @@ export default function ImportStatementScreen() {
     [expenses],
   );
 
-  const totals = useMemo(() => {
+  /**
+   * A parsed file belongs to the account it was read for. Switching accounts
+   * after a file is selected clears the preview instead of silently importing
+   * one account's statement into another.
+   */
+  const switchAccount = (nextAccountId: string) => {
+    if (nextAccountId === activeAccount?.id) return;
+    const hadFile = fileName != null || parsed != null;
+    setAccountId(nextAccountId);
+    if (hadFile) {
+      setFileName(null);
+      setParsed(null);
+      setExpenses([]);
+      setPdfPreparation(null);
+      setColumnMapping({});
+      setShowMapping(false);
+      setError(
+        'Account changed. Choose the statement file again for this account.',
+      );
+    }
+  };
+
+  const expenseTotals = useMemo(() => {
     const byCurrency = new Map<string, number>();
     for (const item of selectedExpenses) {
+      if (item.type !== 'expense') continue;
+      byCurrency.set(
+        item.currency,
+        (byCurrency.get(item.currency) ?? 0) + item.amountMinor,
+      );
+    }
+    return Array.from(byCurrency.entries()).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
+  }, [selectedExpenses]);
+
+  const incomeTotals = useMemo(() => {
+    const byCurrency = new Map<string, number>();
+    for (const item of selectedExpenses) {
+      if (item.type !== 'income') continue;
       byCurrency.set(
         item.currency,
         (byCurrency.get(item.currency) ?? 0) + item.amountMinor,
@@ -112,6 +152,31 @@ export default function ImportStatementScreen() {
     );
   }, [pdfPreparation, showMapping, columnMapping]);
 
+  const switchToTemplateFallback = () => {
+    if (!pdfPreparation) return;
+    const fallback = pdfPreparation.fallbackStatement;
+    setExtractionSource('template');
+    setParsed(fallback);
+    setExpenses(fallback.expenses);
+    setError(
+      fallback.expenses.length === 0
+        ? 'No transaction rows could be extracted automatically. Map the columns below.'
+        : null,
+    );
+    if (fallback.expenses.length === 0) {
+      setShowMapping(true);
+    }
+  };
+
+  const switchToAiResult = () => {
+    if (!pdfPreparation?.aiStatement) return;
+    setExtractionSource('ai');
+    setShowMapping(false);
+    setParsed(pdfPreparation.aiStatement);
+    setExpenses(pdfPreparation.aiStatement.expenses);
+    setError(null);
+  };
+
   const openMappingPanel = () => {
     if (!pdfPreparation) return;
     setColumnMapping(pdfPreparation.mapping);
@@ -125,14 +190,27 @@ export default function ImportStatementScreen() {
     }
 
     setApplyingMapping(true);
+    let saveWarning: string | null = null;
     try {
       if (saveTemplate) {
-        await upsertPdfTemplate({
-          id: pdfPreparation.template?.id,
-          name: saveTemplate.name,
-          fingerprint: columnFingerprint(pdfPreparation.clusters),
-          mapping: columnMapping,
-        });
+        const applied = pdfPreparation.template;
+        // A global template is shared; saving edits from an account import
+        // creates that account's own copy instead of rewriting the global one.
+        const updateApplied =
+          applied?.accountId != null &&
+          applied.accountId === activeAccount?.id;
+        try {
+          await upsertPdfTemplate({
+            id: updateApplied ? applied.id : undefined,
+            accountId: activeAccount?.id ?? null,
+            name: saveTemplate.name,
+            fingerprint: columnFingerprint(pdfPreparation.clusters),
+            mapping: columnMapping,
+          });
+        } catch {
+          saveWarning =
+            'The rows were extracted, but the template could not be saved.';
+        }
       }
       const statement = statementFromPdfMapping(
         pdfPreparation.pages,
@@ -142,16 +220,18 @@ export default function ImportStatementScreen() {
         importCurrency,
         parsed?.pdfDiagnostics,
       );
+      setExtractionSource('template');
       setParsed(statement);
       setExpenses(statement.expenses);
       setShowMapping(false);
       setError(
-        statement.expenses.length === 0
-          ? 'No expense rows could be extracted with this mapping. Check that Date and an amount column are assigned.'
-          : null,
+        saveWarning ??
+          (statement.expenses.length === 0
+            ? 'No transaction rows could be extracted with this mapping. Check that Date and an amount column are assigned.'
+            : null),
       );
     } catch {
-      setError('Could not save the column template. Rows were not changed.');
+      setError('Could not apply this mapping. Rows were not changed.');
     } finally {
       setApplyingMapping(false);
     }
@@ -201,8 +281,10 @@ export default function ImportStatementScreen() {
       const content = await readPickedAsset(asset, format);
       let statement;
       if (format === 'pdf' && content.bytes) {
-        const templates = await loadPdfTemplates().catch(() => []);
-        const prep = await preparePdfImport(
+        const templates = await loadPdfTemplates(activeAccount?.id).catch(
+          () => [],
+        );
+        const prep = await preparePdfImportWithAiFallback(
           content.bytes,
           existingCategories,
           importCurrency,
@@ -210,16 +292,19 @@ export default function ImportStatementScreen() {
         );
         statement = prep.statement;
         setPdfPreparation(prep);
+        setExtractionSource(prep.extractionSource);
         setColumnMapping(prep.mapping);
         const diag = statement.pdfDiagnostics;
         setShowMapping(
-          prep.template == null &&
+          prep.extractionSource === 'template' &&
+            prep.template == null &&
             (statement.expenses.length === 0 ||
               !diag?.headerFound ||
               diag.confidence < 0.6),
         );
       } else {
         setPdfPreparation(null);
+        setExtractionSource('template');
         setShowMapping(false);
         statement = await parseStatementFile(
           {
@@ -232,12 +317,13 @@ export default function ImportStatementScreen() {
         );
       }
 
+      setExtractionSource('template');
       setParsed(statement);
       setExpenses(statement.expenses);
 
       if (statement.expenses.length === 0) {
         setError(
-          'No expense rows could be extracted. Check that the statement has Date and Amount/Debit columns.',
+          'No transaction rows could be extracted. Check that the statement has Date and Amount/Debit columns.',
         );
       }
     } catch (reason: unknown) {
@@ -255,6 +341,17 @@ export default function ImportStatementScreen() {
     setExpenses((prev) =>
       prev.map((row) =>
         row.tempId === tempId ? { ...row, selected: !row.selected } : row,
+      ),
+    );
+  };
+
+  /** Lets the user correct a row the parser classified the wrong way round. */
+  const toggleRowType = (tempId: string) => {
+    setExpenses((prev) =>
+      prev.map((row) =>
+        row.tempId === tempId
+          ? { ...row, type: row.type === 'income' ? 'expense' : 'income' }
+          : row,
       ),
     );
   };
@@ -310,6 +407,7 @@ export default function ImportStatementScreen() {
           accountId: activeAccount.id,
           fileName: fileName ?? 'statement',
           format: parsed.format,
+          templateId: pdfPreparation?.template?.id ?? null,
           rowCount: expenses.length,
           parserSkippedRows: parsed.skippedRows,
           diagnostics: parsed.pdfDiagnostics,
@@ -327,12 +425,26 @@ export default function ImportStatementScreen() {
               result.duplicateCount === 1 ? 'duplicate was' : 'duplicates were'
             } skipped.`
           : '';
+      const countPart =
+        result.importedCount === 0
+          ? ''
+          : result.incomeCount > 0 && result.expenseCount > 0
+            ? ` (${result.expenseCount} ${result.expenseCount === 1 ? 'expense' : 'expenses'}, ${result.incomeCount} income)`
+            : result.incomeCount > 0
+              ? ` (${result.incomeCount} ${result.incomeCount === 1 ? 'income entry' : 'income entries'})`
+              : '';
       Alert.alert(
         result.importedCount > 0 ? 'Statement imported' : 'No new entries',
         `Added ${result.importedCount} ${
-          result.importedCount === 1 ? 'expense' : 'expenses'
-        } to ${activeAccount.name}${catPart}.${duplicatePart}`,
-        [{ text: 'Done', onPress: () => router.back() }],
+          result.importedCount === 1 ? 'entry' : 'entries'
+        }${countPart} to ${activeAccount.name}${catPart}.${duplicatePart}`,
+        [
+          { text: 'Done', onPress: () => router.back() },
+          {
+            text: 'History',
+            onPress: () => router.replace('/statement-history'),
+          },
+        ],
       );
     } catch (reason: unknown) {
       setError(
@@ -397,7 +509,7 @@ export default function ImportStatementScreen() {
                         key={account.id}
                         accessibilityRole="button"
                         accessibilityState={{ selected }}
-                        onPress={() => setAccountId(account.id)}
+                        onPress={() => switchAccount(account.id)}
                         style={[
                           styles.accountChip,
                           {
@@ -509,12 +621,25 @@ export default function ImportStatementScreen() {
                 </View>
 
                 <View style={styles.totalsRow}>
-                  {totals.map(([code, amount]) => (
-                    <Text key={code} style={styles.totalAmount}>
-                      {formatMoneyMinor(amount, code)}
+                  {expenseTotals.map(([code, amount]) => (
+                    <Text key={`expense-${code}`} style={styles.totalAmount}>
+                      {`Expenses ${formatMoneyMinor(amount, code)}`}
+                    </Text>
+                  ))}
+                  {incomeTotals.map(([code, amount]) => (
+                    <Text
+                      key={`income-${code}`}
+                      style={[styles.totalAmount, styles.totalIncome]}>
+                      {`Income +${formatMoneyMinor(amount, code)}`}
                     </Text>
                   ))}
                 </View>
+                {incomeTotals.length > 0 ? (
+                  <Text style={styles.fallbackHint}>
+                    Credits import as income, not expenses. Tap any Cr/Dr
+                    badge if a direction looks wrong.
+                  </Text>
+                ) : null}
 
                 {parsed.months.length > 0 ? (
                   <View style={styles.metaRow}>
@@ -541,22 +666,59 @@ export default function ImportStatementScreen() {
                 {fallbackCount > 0 ? (
                   <Text style={styles.fallbackHint}>
                     {fallbackCount}{' '}
-                    {fallbackCount === 1 ? 'expense' : 'expenses'} fell back to
+                    {fallbackCount === 1 ? 'entry' : 'entries'} fell back to
                     Other — tap any category pill to adjust.
                   </Text>
                 ) : null}
 
                 {pdfPreparation && parsed.format === 'pdf' ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={openMappingPanel}
-                    hitSlop={8}>
-                    <Text style={styles.adjustColumnsText}>
-                      {pdfPreparation.template
-                        ? `Template “${pdfPreparation.template.name}” applied — Adjust columns`
-                        : 'Adjust columns'}
-                    </Text>
-                  </Pressable>
+                  <View style={styles.pdfSourceSection}>
+                    {extractionSource === 'ai' ? (
+                      <View style={styles.pdfSourceRow}>
+                        <Text style={styles.pdfSourceBadge}>
+                          {`AI (${pdfPreparation.aiModel ?? 'LLM'})`}
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={switchToTemplateFallback}
+                          hitSlop={8}>
+                          <Text style={styles.adjustColumnsText}>
+                            Use template mapping instead
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <>
+                        {pdfPreparation.aiFallbackReason ? (
+                          <Text style={styles.fallbackHint}>
+                            {`AI skipped (${pdfPreparation.aiFallbackReason}) — using template mapping.`}
+                          </Text>
+                        ) : null}
+                        <View style={styles.pdfSourceRow}>
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={openMappingPanel}
+                            hitSlop={8}>
+                            <Text style={styles.adjustColumnsText}>
+                              {pdfPreparation.template
+                                ? `Template “${pdfPreparation.template.name}” applied — Adjust columns`
+                                : 'Adjust columns'}
+                            </Text>
+                          </Pressable>
+                          {pdfPreparation.aiStatement ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={switchToAiResult}
+                              hitSlop={8}>
+                              <Text style={styles.adjustColumnsText}>
+                                Switch to AI
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      </>
+                    )}
+                  </View>
                 ) : null}
               </View>
             ) : null}
@@ -579,9 +741,35 @@ export default function ImportStatementScreen() {
             <View style={styles.rowBody}>
               <View style={styles.rowTopLine}>
                 <Text style={styles.rowNote} numberOfLines={1}>
-                  {item.note || 'Expense'}
+                  {item.note || (item.type === 'income' ? 'Income' : 'Expense')}
                 </Text>
-                <Text style={styles.rowAmount}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.type === 'income' ? 'Income (credit)' : 'Expense (debit)'}. Tap to switch.`}
+                  onPress={() => toggleRowType(item.tempId)}
+                  hitSlop={6}
+                  style={[
+                    styles.typeBadge,
+                    item.type === 'income'
+                      ? styles.typeBadgeIncome
+                      : styles.typeBadgeExpense,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.typeBadgeText,
+                      item.type === 'income'
+                        ? styles.typeBadgeTextIncome
+                        : styles.typeBadgeTextExpense,
+                    ]}>
+                    {item.type === 'income' ? 'Cr' : 'Dr'}
+                  </Text>
+                </Pressable>
+                <Text
+                  style={[
+                    styles.rowAmount,
+                    item.type === 'income' && styles.rowAmountIncome,
+                  ]}>
+                  {item.type === 'income' ? '+' : ''}
                   {formatMoneyMinor(item.amountMinor, item.currency)}
                 </Text>
               </View>
@@ -631,7 +819,7 @@ export default function ImportStatementScreen() {
               {importing
                 ? 'Importing…'
                 : `Import ${selectedExpenses.length} ${
-                    selectedExpenses.length === 1 ? 'expense' : 'expenses'
+                    selectedExpenses.length === 1 ? 'entry' : 'entries'
                   }`}
             </Text>
           </Pressable>
@@ -809,6 +997,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: colors.text,
   },
+  totalIncome: {
+    color: colors.success,
+  },
   metaRow: {
     flexDirection: 'row',
     gap: spacing.xs,
@@ -868,6 +1059,33 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontVariant: ['tabular-nums'],
   },
+  rowAmountIncome: {
+    color: colors.success,
+  },
+  typeBadge: {
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderWidth: 1,
+  },
+  typeBadgeExpense: {
+    backgroundColor: '#FEE2E2',
+    borderColor: colors.danger,
+  },
+  typeBadgeIncome: {
+    backgroundColor: '#D1FAE5',
+    borderColor: colors.success,
+  },
+  typeBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  typeBadgeTextExpense: {
+    color: colors.danger,
+  },
+  typeBadgeTextIncome: {
+    color: colors.success,
+  },
   rowBottomLine: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -921,6 +1139,26 @@ const styles = StyleSheet.create({
     color: colors.white,
     fontSize: typography.body,
     fontWeight: '700',
+  },
+  pdfSourceSection: {
+    marginTop: spacing.xs,
+    gap: spacing.xs,
+  },
+  pdfSourceRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  pdfSourceBadge: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primary,
+    backgroundColor: colors.primarySoft,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
   },
   adjustColumnsText: {
     fontSize: typography.caption,

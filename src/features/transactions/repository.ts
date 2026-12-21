@@ -388,3 +388,60 @@ export function monthCashflowQuery(monthKey: string) {
     )
     .groupBy(transactions.currency, transactions.type);
 }
+
+export interface CashflowTrendRow {
+  monthKey: string;
+  currency: string;
+  type: LedgerTransactionType;
+  totalMinor: number;
+}
+
+/**
+ * Income and expense totals across a range of months, grouped by month and
+ * currency, for the insights trend chart. `monthKeys` must be non-empty and
+ * ascending; the range covers the first through the last month.
+ */
+export function cashflowTrendQuery(monthKeys: readonly string[]) {
+  const first = monthKeys[0];
+  const last = monthKeys[monthKeys.length - 1];
+  return db
+    .select({
+      monthKey: sql<string>`substr(${transactions.occurredOn}, 1, 7)`.as('month_key'),
+      currency: transactions.currency,
+      type: transactions.type,
+      totalMinor: sql<number>`SUM(${transactions.amountMinor})`.mapWith(Number),
+    })
+    .from(transactions)
+    .where(
+      and(
+        isNull(transactions.deletedAt),
+        inArray(transactions.type, ['expense', 'income']),
+        gte(transactions.occurredOn, monthStart(first)),
+        lt(transactions.occurredOn, nextMonthStart(last)),
+      ),
+    )
+    .groupBy(sql`substr(${transactions.occurredOn}, 1, 7)`, transactions.currency, transactions.type);
+}
+
+/**
+ * Every non-deleted transaction before a date, in date order, with just the
+ * fields balance folding needs. Used for the net-worth trend.
+ */
+export function transactionsForTrendQuery(beforeDate: string) {
+  return db
+    .select({
+      accountId: transactions.accountId,
+      transferAccountId: transactions.transferAccountId,
+      type: transactions.type,
+      amountMinor: transactions.amountMinor,
+      occurredOn: transactions.occurredOn,
+    })
+    .from(transactions)
+    .where(
+      and(
+        isNull(transactions.deletedAt),
+        lt(transactions.occurredOn, beforeDate),
+      ),
+    )
+    .orderBy(asc(transactions.occurredOn));
+}

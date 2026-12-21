@@ -15,6 +15,8 @@ interface BudgetSummaryCardProps {
   currency: string;
   /** True when other currencies exist in the month but are not counted. */
   otherCurrencies?: boolean;
+  /** Label for the trailing call to action, e.g. "Edit" or "View". */
+  actionLabel?: string;
   onPress: () => void;
 }
 
@@ -29,6 +31,7 @@ export function BudgetSummaryCard({
   spentMinor,
   currency,
   otherCurrencies = false,
+  actionLabel = 'Edit',
   onPress,
 }: BudgetSummaryCardProps) {
   if (budgetMinor === null) {
@@ -77,13 +80,13 @@ export function BudgetSummaryCard({
       )} spent of ${formatMoneyMinor(
         progress.budgetMinor,
         currency,
-      )}. ${percentUsed}% used, ${footerAmount}. Tap to edit.`}
+      )}. ${percentUsed}% used, ${footerAmount}. Tap to ${actionLabel.toLowerCase()}.`}
       onPress={onPress}
       style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
       <View style={styles.header}>
         <Text style={styles.title}>Monthly budget</Text>
         <View style={styles.editRow}>
-          <Text style={styles.editText}>Edit</Text>
+          <Text style={styles.editText}>{actionLabel}</Text>
           <Ionicons
             name="chevron-forward"
             size={16}

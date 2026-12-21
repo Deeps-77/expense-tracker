@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, max } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, max } from 'drizzle-orm';
 import { randomUUID } from 'expo-crypto';
 
 import { db } from '@/db/client';
@@ -19,6 +19,8 @@ export interface ImportStatementOptions {
   accountId: string;
   fileName: string;
   format: ParsedStatement['format'];
+  /** Template that produced the mapping, when one was applied or saved. */
+  templateId?: string | null;
   /** Total rows the parser produced, before selection. */
   rowCount: number;
   /** Rows the parser skipped as invalid. */
@@ -28,6 +30,8 @@ export interface ImportStatementOptions {
 
 export interface ImportStatementResult {
   importedCount: number;
+  expenseCount: number;
+  incomeCount: number;
   createdCategoriesCount: number;
   /** Selected rows already present in this account. */
   duplicateCount: number;
@@ -62,6 +66,8 @@ export async function importStatementExpenses(
   if (selected.length === 0) {
     return {
       importedCount: 0,
+      expenseCount: 0,
+      incomeCount: 0,
       createdCategoriesCount: 0,
       duplicateCount: 0,
       importId: '',
@@ -84,6 +90,7 @@ export async function importStatementExpenses(
       item.occurredOn,
       item.amountMinor,
       item.note,
+      item.type,
     ),
   }));
 
@@ -132,6 +139,7 @@ export async function importStatementExpenses(
       accountId: options.accountId,
       fileName: options.fileName,
       format: options.format,
+      templateId: options.templateId ?? null,
       pageCount: options.diagnostics?.pageCount ?? null,
       rowCount: options.rowCount,
       importedCount: toInsert.length,
@@ -178,7 +186,7 @@ export async function importStatementExpenses(
           return {
             id: randomUUID(),
             accountId: options.accountId,
-            type: 'expense' as const,
+            type: item.type === 'income' ? ('income' as const) : ('expense' as const),
             amountMinor: item.amountMinor,
             currency: account.currency,
             categoryId: resolvedCategoryId,
@@ -196,9 +204,98 @@ export async function importStatementExpenses(
 
     return {
       importedCount: toInsert.length,
+      expenseCount: toInsert.filter(({ item }) => item.type === 'expense').length,
+      incomeCount: toInsert.filter(({ item }) => item.type === 'income').length,
       createdCategoriesCount: categoriesToCreate.length,
       duplicateCount,
       importId,
     };
+  });
+}
+
+/** Recent imports with their destination account, newest first. */
+export function statementImportsQuery(limit = 50) {
+  return db
+    .select({
+      id: statementImports.id,
+      accountId: statementImports.accountId,
+      accountName: accounts.name,
+      accountIcon: accounts.icon,
+      accountColor: accounts.color,
+      fileName: statementImports.fileName,
+      format: statementImports.format,
+      pageCount: statementImports.pageCount,
+      rowCount: statementImports.rowCount,
+      importedCount: statementImports.importedCount,
+      skippedCount: statementImports.skippedCount,
+      createdAt: statementImports.createdAt,
+    })
+    .from(statementImports)
+    .leftJoin(accounts, eq(statementImports.accountId, accounts.id))
+    .where(isNull(statementImports.deletedAt))
+    .orderBy(desc(statementImports.createdAt))
+    .limit(limit);
+}
+
+export type StatementImportListItem = Awaited<
+  ReturnType<typeof statementImportsQuery>
+>[number];
+
+/**
+ * Reverses an import: soft-deletes the entries it created and marks the history
+ * row as undone. Entries are matched by `statement_import_id`, so rows the user
+ * edited after import are removed too; the confirmation in the UI says so.
+ *
+ * Returns how many entries were removed.
+ */
+export async function undoStatementImport(
+  importId: string,
+): Promise<number> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ id: statementImports.id, accountId: statementImports.accountId })
+      .from(statementImports)
+      .where(
+        and(
+          eq(statementImports.id, importId),
+          isNull(statementImports.deletedAt),
+        ),
+      )
+      .limit(1);
+
+    if (!row) {
+      throw new Error('This import has already been undone.');
+    }
+
+    const [usage] = await tx
+      .select({ entryCount: count() })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.statementImportId, importId),
+          isNull(transactions.deletedAt),
+        ),
+      );
+    const entryCount = usage?.entryCount ?? 0;
+    const now = Date.now();
+
+    if (entryCount > 0) {
+      await tx
+        .update(transactions)
+        .set({ deletedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(transactions.statementImportId, importId),
+            isNull(transactions.deletedAt),
+          ),
+        );
+    }
+
+    await tx
+      .update(statementImports)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(eq(statementImports.id, importId));
+
+    return entryCount;
   });
 }

@@ -15,13 +15,14 @@ import {
   View,
 } from 'react-native';
 
+import { accountBalancesQuery, type AccountWithBalance } from '@/features/accounts/repository';
 import {
-  budgetQuery,
-  setBudgetForMonth,
-  softDeleteBudgetForMonth,
+  budgetLimitQuery,
+  setBudgetLimitForMonth,
+  softDeleteBudgetLimit,
 } from '@/features/budgets/repository';
 import { useCurrency } from '@/features/settings/useCurrency';
-import type { Budget } from '@/db/schema';
+import type { BudgetLimit } from '@/db/schema';
 import { formatMonthLabel } from '@/lib/dates';
 import {
   AMOUNT_ERROR_MESSAGES,
@@ -32,17 +33,19 @@ import { colors, radius, spacing, typography } from '@/ui/theme';
 
 interface BudgetFormProps {
   initialMonthKey: string;
+  initialAccountId?: string | null;
 }
 
-/**
- * Loads the budget once, then mounts an editor with the stored amount. Keeping
- * the query in the wrapper avoids hydrating form state from an effect and
- * means the editor is never shown with stale data.
- */
-export function BudgetForm({ initialMonthKey }: BudgetFormProps) {
+export function BudgetForm({
+  initialMonthKey,
+  initialAccountId = null,
+}: BudgetFormProps) {
   const { data, error, updatedAt } = useLiveQuery(
-    budgetQuery(initialMonthKey),
+    budgetLimitQuery(initialMonthKey),
     [initialMonthKey],
+  );
+  const { data: accountData, updatedAt: accountsUpdatedAt } = useLiveQuery(
+    accountBalancesQuery({ includeArchived: false }),
   );
 
   if (error) {
@@ -54,7 +57,7 @@ export function BudgetForm({ initialMonthKey }: BudgetFormProps) {
     );
   }
 
-  if (updatedAt === undefined) {
+  if (updatedAt === undefined || accountsUpdatedAt === undefined) {
     return (
       <View style={styles.centered}>
         <ActivityIndicator color={colors.primary} />
@@ -62,33 +65,62 @@ export function BudgetForm({ initialMonthKey }: BudgetFormProps) {
     );
   }
 
+  const budgets = (data ?? []).filter((row) => row.categoryId == null);
+  const accounts = accountData ?? [];
+
   return (
     <BudgetEditor
       initialMonthKey={initialMonthKey}
-      initialBudget={data?.[0] ?? null}
+      initialAccountId={initialAccountId}
+      budgets={budgets}
+      accounts={accounts}
     />
   );
 }
 
 interface BudgetEditorProps {
   initialMonthKey: string;
-  initialBudget: Budget | null;
+  initialAccountId: string | null;
+  budgets: readonly BudgetLimit[];
+  accounts: readonly AccountWithBalance[];
 }
 
-function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
+function BudgetEditor({
+  initialMonthKey,
+  initialAccountId,
+  budgets,
+  accounts,
+}: BudgetEditorProps) {
   const preferredCurrency = useCurrency();
-  const currency = initialBudget?.currency ?? preferredCurrency;
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(
+    initialAccountId,
+  );
+  const selectedAccount =
+    accounts.find((account) => account.id === selectedAccountId) ?? null;
+  const activeBudget =
+    budgets.find((row) => (row.accountId ?? null) === selectedAccountId) ?? null;
+  const currency =
+    activeBudget?.currency ?? selectedAccount?.currency ?? preferredCurrency;
 
   const [amount, setAmount] = useState(() =>
-    initialBudget ? formatAmountInput(initialBudget.amountMinor) : '',
+    activeBudget ? formatAmountInput(activeBudget.amountMinor) : '',
   );
+  const [rollover, setRollover] = useState(activeBudget?.rollover ?? false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const selectScope = (nextAccountId: string | null) => {
+    if (nextAccountId === selectedAccountId) return;
+    setSelectedAccountId(nextAccountId);
+    const matching =
+      budgets.find((row) => (row.accountId ?? null) === nextAccountId) ?? null;
+    setAmount(matching ? formatAmountInput(matching.amountMinor) : '');
+    setRollover(matching?.rollover ?? false);
+    setError(null);
+  };
+
   const handleSave = async () => {
-    if (saving) {
-      return;
-    }
+    if (saving) return;
 
     const parsed = parseAmountToMinor(amount);
     if (!parsed.ok) {
@@ -100,10 +132,13 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
     setSaving(true);
 
     try {
-      await setBudgetForMonth(
+      await setBudgetLimitForMonth(
         initialMonthKey,
         parsed.amountMinor,
         currency,
+        selectedAccountId,
+        null,
+        rollover,
       );
       router.back();
     } catch (reason: unknown) {
@@ -114,10 +149,14 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
     }
   };
 
+  const scopeLabel = selectedAccount
+    ? `${selectedAccount.name} budget`
+    : 'overall budget';
+
   const confirmDelete = () => {
     Alert.alert(
       'Remove budget?',
-      `The budget for ${formatMonthLabel(
+      `The ${scopeLabel} for ${formatMonthLabel(
         initialMonthKey,
       )} will be removed. Your expenses are kept.`,
       [
@@ -126,7 +165,7 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
           text: 'Remove',
           style: 'destructive',
           onPress: () => {
-            void softDeleteBudgetForMonth(initialMonthKey)
+            void softDeleteBudgetLimit(initialMonthKey, selectedAccountId, null)
               .then(() => router.back())
               .catch((reason: unknown) => {
                 Alert.alert(
@@ -150,24 +189,72 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
         style={styles.flex}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled">
-        <Text style={styles.eyebrow}>Monthly budget</Text>
         <Text style={styles.monthTitle}>
           {formatMonthLabel(initialMonthKey)}
         </Text>
         <Text style={styles.subtitle}>
-          One limit for the whole month. Only {currency} expenses count toward
-          it.
+          {selectedAccount
+            ? `Limit for ${selectedAccount.name}. Only ${currency} expenses.`
+            : `One limit for whole month. Only ${currency} expenses.`}
         </Text>
+
+        {accounts.length > 0 ? (
+          <View style={styles.scopeSection}>
+            <Text style={styles.scopeLabel}>Applies to</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.scopeRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: selectedAccountId == null }}
+                onPress={() => selectScope(null)}
+                style={[
+                  styles.scopeChip,
+                  selectedAccountId == null && styles.scopeChipActive,
+                ]}>
+                <Text
+                  style={[
+                    styles.scopeChipText,
+                    selectedAccountId == null && styles.scopeChipTextActive,
+                  ]}>
+                  All accounts
+                </Text>
+              </Pressable>
+              {accounts.map((account) => {
+                const selected = selectedAccountId === account.id;
+                return (
+                  <Pressable
+                    key={account.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => selectScope(account.id)}
+                    style={[
+                      styles.scopeChip,
+                      selected && styles.scopeChipActive,
+                    ]}>
+                    <Text style={styles.scopeEmoji}>{account.icon}</Text>
+                    <Text
+                      style={[
+                        styles.scopeChipText,
+                        selected && styles.scopeChipTextActive,
+                      ]}>
+                      {account.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
 
         <Text style={styles.amountLabel}>Budget amount ({currency})</Text>
         <TextInput
-          autoFocus={!initialBudget}
+          autoFocus={!activeBudget}
           value={amount}
           onChangeText={(value) => {
             setAmount(value);
-            if (error) {
-              setError(null);
-            }
+            if (error) setError(null);
           }}
           placeholder="0.00"
           placeholderTextColor={colors.border}
@@ -176,19 +263,34 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
           style={styles.amountInput}
           accessibilityLabel={`Budget amount in ${currency}`}
         />
-        <Text style={styles.hint}>
-          Home compares spending for this month with the limit and shows what
-          is left.
-        </Text>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ checked: rollover }}
+          onPress={() => setRollover(!rollover)}
+          style={({ pressed }) => [
+            styles.rolloverRow,
+            pressed && styles.rolloverPressed,
+          ]}>
+          <View style={[styles.checkbox, rollover && styles.checkboxChecked]}>
+            {rollover ? (
+              <Ionicons name="checkmark" size={14} color={colors.white} />
+            ) : null}
+          </View>
+          <View style={styles.rolloverText}>
+            <Text style={styles.rolloverLabel}>Carry leftover into next month</Text>
+            <Text style={styles.rolloverHint}>
+              Unspent budget rolls forward to the next month.
+            </Text>
+          </View>
+        </Pressable>
 
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
         <Pressable
           accessibilityRole="button"
           disabled={saving}
-          onPress={() => {
-            void handleSave();
-          }}
+          onPress={() => { void handleSave(); }}
           style={({ pressed }) => [
             styles.saveButton,
             pressed && styles.saveButtonPressed,
@@ -197,13 +299,13 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
           <Text style={styles.saveLabel}>
             {saving
               ? 'Saving…'
-              : initialBudget
+              : activeBudget
                 ? 'Update budget'
                 : 'Save budget'}
           </Text>
         </Pressable>
 
-        {initialBudget ? (
+        {activeBudget ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Remove monthly budget"
@@ -222,20 +324,14 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
           </Pressable>
         ) : null}
 
-        <Text style={styles.footnote}>
-          To set a budget for another month, pick that month on the Budgets
-          tab first and open the budget card there.
-        </Text>
+        
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
+  flex: { flex: 1, backgroundColor: colors.background },
   centered: {
     flex: 1,
     alignItems: 'center',
@@ -255,10 +351,7 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     textAlign: 'center',
   },
-  content: {
-    padding: spacing.lg,
-    paddingBottom: spacing.xxl,
-  },
+  content: { padding: spacing.lg, paddingBottom: spacing.xxl },
   eyebrow: {
     marginTop: spacing.sm,
     fontSize: typography.caption,
@@ -279,6 +372,48 @@ const styles = StyleSheet.create({
     fontSize: typography.body,
     color: colors.textMuted,
     lineHeight: 22,
+  },
+  scopeSection: {
+    marginTop: spacing.lg,
+  },
+  scopeLabel: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: spacing.xs,
+  },
+  scopeRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+  },
+  scopeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: spacing.xs + 2,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  scopeChipActive: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primary,
+  },
+  scopeEmoji: {
+    fontSize: 14,
+  },
+  scopeChipText: {
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  scopeChipTextActive: {
+    color: colors.primary,
+    fontWeight: '700',
   },
   amountLabel: {
     marginTop: spacing.xl,
@@ -302,6 +437,38 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     lineHeight: 18,
   },
+  rolloverRow: {
+    marginTop: spacing.xl,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  rolloverPressed: { opacity: 0.7 },
+  checkbox: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxChecked: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  rolloverText: { flex: 1, gap: 2 },
+  rolloverLabel: {
+    fontSize: typography.body,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  rolloverHint: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
+    lineHeight: 18,
+  },
   errorText: {
     marginTop: spacing.md,
     color: colors.danger,
@@ -314,12 +481,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.lg,
     alignItems: 'center',
   },
-  saveButtonPressed: {
-    backgroundColor: '#4338CA',
-  },
-  saveButtonDisabled: {
-    opacity: 0.6,
-  },
+  saveButtonPressed: { backgroundColor: '#4338CA' },
+  saveButtonDisabled: { opacity: 0.6 },
   saveLabel: {
     color: colors.white,
     fontSize: typography.body,
@@ -334,9 +497,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     borderRadius: radius.md,
   },
-  deleteButtonPressed: {
-    backgroundColor: '#FEE2E2',
-  },
+  deleteButtonPressed: { backgroundColor: '#FEE2E2' },
   deleteLabel: {
     color: colors.danger,
     fontSize: typography.body,

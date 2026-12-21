@@ -12,7 +12,12 @@ import {
 import { randomUUID } from 'expo-crypto';
 
 import { db } from '@/db/client';
-import { accounts, transactions, type Account } from '@/db/schema';
+import {
+  accountOpeningBalances,
+  accounts,
+  transactions,
+  type Account,
+} from '@/db/schema';
 import { isCurrencyCode } from '@/lib/constants';
 
 export type AccountType =
@@ -94,6 +99,7 @@ export interface AccountInput {
   institution?: string | null;
   currency: string;
   openingBalanceMinor: number;
+  openingBalanceDate?: string | null;
   creditLimitMinor?: number | null;
 }
 
@@ -222,6 +228,7 @@ export async function addAccount(input: AccountInput): Promise<string> {
     institution: input.institution?.trim() || null,
     currency: input.currency,
     openingBalanceMinor: input.openingBalanceMinor,
+    openingBalanceDate: input.openingBalanceDate ?? null,
     creditLimitMinor: input.creditLimitMinor ?? null,
     icon: type.emoji,
     color: type.color,
@@ -229,6 +236,14 @@ export async function addAccount(input: AccountInput): Promise<string> {
     createdAt: now,
     updatedAt: now,
   });
+
+  if (input.openingBalanceMinor !== 0 && input.openingBalanceDate) {
+    await setAccountOpeningBalanceForMonth(
+      id,
+      input.openingBalanceDate.slice(0, 7),
+      input.openingBalanceMinor,
+    );
+  }
 
   return id;
 }
@@ -268,6 +283,7 @@ export async function updateAccount(
       institution: input.institution?.trim() || null,
       currency: input.currency,
       openingBalanceMinor: input.openingBalanceMinor,
+      openingBalanceDate: input.openingBalanceDate ?? null,
       creditLimitMinor: input.creditLimitMinor ?? null,
       icon: type.emoji,
       color: type.color,
@@ -359,4 +375,89 @@ export async function countAccountTransactions(id: string): Promise<number> {
       ),
     );
   return row?.usageCount ?? 0;
+}
+
+/**
+ * Opening balance + currency for every account (archived included), the other
+ * half of the net-worth trend fold.
+ */
+export function accountOpeningBalancesQuery(accountId?: string) {
+  return db
+    .select({
+      id: accountOpeningBalances.id,
+      accountId: accountOpeningBalances.accountId,
+      month: accountOpeningBalances.month,
+      amountMinor: accountOpeningBalances.amountMinor,
+    })
+    .from(accountOpeningBalances)
+    .where(
+      and(
+        isNull(accountOpeningBalances.deletedAt),
+        ...(accountId ? [eq(accountOpeningBalances.accountId, accountId)] : []),
+      ),
+    )
+    .orderBy(asc(accountOpeningBalances.month));
+}
+
+export async function setAccountOpeningBalanceForMonth(
+  accountId: string,
+  monthKey: string,
+  amountMinor: number,
+): Promise<void> {
+  if (!Number.isSafeInteger(amountMinor)) {
+    throw new Error('Enter a valid opening balance.');
+  }
+  const now = Date.now();
+  await db
+    .insert(accountOpeningBalances)
+    .values({
+      id: `aob_${accountId}_${monthKey}`,
+      accountId,
+      month: monthKey,
+      amountMinor,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [accountOpeningBalances.accountId, accountOpeningBalances.month],
+      set: {
+        amountMinor,
+        deletedAt: null,
+        updatedAt: now,
+      },
+    });
+}
+
+export async function softDeleteAccountOpeningBalanceForMonth(
+  accountId: string,
+  monthKey: string,
+): Promise<void> {
+  const now = Date.now();
+  await db
+    .update(accountOpeningBalances)
+    .set({ deletedAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(accountOpeningBalances.accountId, accountId),
+        eq(accountOpeningBalances.month, monthKey),
+        isNull(accountOpeningBalances.deletedAt),
+      ),
+    );
+}
+
+export function accountsForTrendQuery() {
+  return db
+    .select({
+      id: accounts.id,
+      name: accounts.name,
+      icon: accounts.icon,
+      currency: accounts.currency,
+      isLiability: accounts.isLiability,
+      archived: accounts.archived,
+      openingBalanceMinor: accounts.openingBalanceMinor,
+      openingBalanceDate: accounts.openingBalanceDate,
+    })
+    .from(accounts)
+    .where(isNull(accounts.deletedAt))
+    .orderBy(asc(accounts.sortOrder), asc(accounts.name));
 }

@@ -159,6 +159,39 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
 
+        <Text style={styles.sectionLabel}>AI</Text>
+        <View style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Local LLM settings"
+            onPress={() => router.push('/llm-settings')}
+            style={({ pressed }) => [
+              styles.row,
+              pressed && styles.rowPressed,
+            ]}>
+            <View style={styles.rowLead}>
+              <View style={styles.iconCircle}>
+                <Ionicons
+                  name="hardware-chip-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.label}>Local LLM</Text>
+                <Text style={styles.hint}>
+                  Connect Ollama or another model server
+                </Text>
+              </View>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+        </View>
+
         <Text style={styles.sectionLabel}>Data</Text>
         <View style={styles.card}>
           <Pressable
@@ -198,7 +231,11 @@ export default function SettingsScreen() {
             accessibilityRole="button"
             accessibilityLabel="Import statement"
             onPress={() => router.push('/import-statement')}
-            style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
+            style={({ pressed }) => [
+              styles.row,
+              styles.rowDivider,
+              pressed && styles.rowPressed,
+            ]}>
             <View style={styles.rowLead}>
               <View style={styles.iconCircle}>
                 <Ionicons
@@ -210,6 +247,30 @@ export default function SettingsScreen() {
               <View style={styles.rowText}>
                 <Text style={styles.label}>Import statement</Text>
                 <Text style={styles.hint}>PDF, Excel, or CSV</Text>
+              </View>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Statement import history"
+            onPress={() => router.push('/statement-history')}
+            style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
+            <View style={styles.rowLead}>
+              <View style={styles.iconCircle}>
+                <Ionicons
+                  name="time-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.label}>Import history</Text>
+                <Text style={styles.hint}>Review or undo past imports</Text>
               </View>
             </View>
             <Ionicons

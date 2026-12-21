@@ -1,8 +1,16 @@
 import type { Category } from '@/db/schema';
+import {
+  isLlmConfigured,
+  type LlmConfig,
+} from '@/features/llm/configSchema';
 import { normalizeStatementRows } from '@/features/statements/normalizer';
 import { parseCsvStatement } from '@/features/statements/parsers/csv';
 import { parseExcelStatement } from '@/features/statements/parsers/excel';
 import { parsePdfPages } from '@/features/statements/parsers/pdf';
+import {
+  extractPdfRowsWithAi,
+  type AiPdfExtractionOptions,
+} from '@/features/statements/parsers/pdfAi';
 import {
   buildColumnClusters,
   buildRowsFromMapping,
@@ -217,6 +225,105 @@ export async function preparePdfImport(
     statement: mappedStatement.expenses.length > 0 ? mappedStatement : autoStatement,
     template: mappedStatement.expenses.length > 0 ? template : null,
   };
+}
+
+export interface PdfAiImportPreparation extends PdfImportPreparation {
+  extractionSource: 'ai' | 'template';
+  aiStatement: ParsedStatement | null;
+  fallbackStatement: ParsedStatement;
+  aiModel: string | null;
+  aiFallbackReason: string | null;
+}
+
+/**
+ * Primary PDF import path: tries the configured LLM (Ollama / OpenAI-compatible)
+ * to extract standardized rows and runs them through `normalizeStatementRows`.
+ * Falls back automatically to template/column mapping if AI is unconfigured,
+ * fails, or yields no transactions, while also keeping `fallbackStatement`
+ * ready in case the user chooses to switch manually.
+ */
+export async function preparePdfImportWithAiFallback(
+  bytes: Uint8Array,
+  existingCategories: readonly Category[],
+  defaultCurrency: CurrencyCode,
+  options: ParseStatementOptions &
+    AiPdfExtractionOptions & {
+      templates?: readonly PdfColumnTemplate[];
+      llmConfig?: LlmConfig;
+    } = {},
+): Promise<PdfAiImportPreparation> {
+  const prep = await preparePdfImport(
+    bytes,
+    existingCategories,
+    defaultCurrency,
+    options,
+  );
+
+  const llmConfig =
+    options.llmConfig ??
+    (await (await import('@/features/llm/config'))
+      .loadLlmConfig()
+      .catch(() => null));
+  if (!llmConfig || !isLlmConfigured(llmConfig)) {
+    return {
+      ...prep,
+      extractionSource: 'template',
+      aiStatement: null,
+      fallbackStatement: prep.statement,
+      aiModel: null,
+      aiFallbackReason: null,
+    };
+  }
+
+  try {
+    const aiRows = await extractPdfRowsWithAi(
+      prep.pages,
+      llmConfig,
+      defaultCurrency,
+      { runChat: options.runChat },
+    );
+    const aiNormalized = normalizeStatementRows(
+      aiRows,
+      'pdf',
+      existingCategories,
+      defaultCurrency,
+    );
+    if (aiNormalized.expenses.length === 0) {
+      return {
+        ...prep,
+        extractionSource: 'template',
+        aiStatement: null,
+        fallbackStatement: prep.statement,
+        aiModel: llmConfig.model,
+        aiFallbackReason: 'AI returned no valid transactions',
+      };
+    }
+
+    const aiStatement: ParsedStatement = {
+      ...aiNormalized,
+      pdfDiagnostics: prep.statement.pdfDiagnostics,
+    };
+
+    return {
+      ...prep,
+      statement: aiStatement,
+      extractionSource: 'ai',
+      aiStatement,
+      fallbackStatement: prep.statement,
+      aiModel: llmConfig.model,
+      aiFallbackReason: null,
+    };
+  } catch (reason: unknown) {
+    return {
+      ...prep,
+      extractionSource: 'template',
+      aiStatement: null,
+      fallbackStatement: prep.statement,
+      aiModel: llmConfig.model,
+      aiFallbackReason:
+        reason instanceof Error ? reason.message : 'AI extraction failed',
+    };
+  }
 }
 
 export { columnFingerprint };

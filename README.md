@@ -2,7 +2,7 @@
 
 Android-first, local-first expense tracker built with Expo (SDK 58), React Native, TypeScript, Drizzle ORM, and SQLite.
 
-**Current status: Milestone 8** — multiple bank/cash/credit accounts, income and transfers alongside expenses, net worth by currency, a five-tab finance layout, PDF/Excel/CSV statement import with a visual column mapper, plus the earlier category management, currency choice, month navigation, search/filters, insights charts, monthly budget, CSV export, and daily reminder. Data stays on-device and the schema is sync-ready even though sync itself is not enabled yet.
+**Current status: Milestone 12** — multiple bank/cash/credit accounts, income and transfers alongside expenses, net worth by currency, a five-tab finance layout, PDF/Excel/CSV statement import with a visual column mapper, per-account saved templates, import history with undo, monthly budgets with category and account breakdowns, and savings goals with contributions and an emergency-fund flag, plus a cashflow trend, net-worth history sparkline, by-account spending, category management, currency choice, month navigation, search/filters, insights charts, CSV export, and daily reminder. Data stays on-device and the schema is sync-ready even though sync itself is not enabled yet.
 
 ## Stack
 
@@ -39,12 +39,14 @@ Install **Expo Go** on an Android phone and scan the QR code. No Android Studio 
 - **Edit/Delete** — tap any entry to change its type, account, amount, category, date, or note. Long-press a row to delete it. Deleting a transfer removes both sides because it is one row.
 - **Categories** — **Settings → Categories** to add, rename, recolor, or delete categories. Deleting a category hides it from new entries; existing entries keep their label.
 - **Search & filters** — the Transactions tab filters by month, search text, type, one or more categories, one or more accounts, and sort order. The account filter includes incoming transfers.
-- **Statement import** — **Accounts → Import** or **Settings → Import statement**. Pick the destination account first, then a digital PDF, Excel (`.xlsx`/`.xls`), or CSV file. When a PDF layout is not recognised, the column mapper lets you assign Date, Description, Debit, Credit, and Balance by tapping the column headers, previews the rows, and can save the mapping as a template. Re-importing the same statement skips rows that are already in that account. Scanned/image-only PDFs show a clear "no text" error instead.
+- **Statement import** — **Accounts → Import** or **Settings → Import statement**. Pick the destination account first, then a digital PDF, Excel (`.xlsx`/`.xls`), or CSV file. When a PDF layout is not recognised, the column mapper lets you assign Date, Description, Debit, Credit, and Balance by tapping the column headers, previews the rows, and can save the mapping as an account-specific template. Re-importing the same statement skips rows that are already in that account, and **Settings → Import history** shows every import with counts and an **Undo import** action. Scanned/image-only PDFs show a clear "no text" error instead.
 - **Currency** — **Settings → Currency** sets the default for new accounts. Each account keeps one currency, and transactions inherit their account's currency.
-- **Insights** — a month switcher, category donut with legend, daily spending bars, and a month-over-month card. Categories are ordered by spend and currencies are never mixed.
-- **Budgets** — the Budgets tab picks a month and shows spend against the monthly limit, with a progress bar that turns amber at 80% and red when over. A budget keeps its currency, and transfers/investments never count as spending.
+- **Insights** — a month switcher, category donut with legend, daily spending bars, a month-over-month card, spending by account, a six-month **cashflow trend** (income vs expenses per month), and a **net worth** month-end sparkline. Categories are ordered by spend and currencies are never mixed.
+- **Budgets** — the Budgets tab picks a month and shows spend against the overall monthly limit, with a progress bar that turns amber at 80% and red when over. Category and account budgets appear as breakdowns when set, and Home shows an alert card when you are near or over. A budget keeps its currency, and transfers/investments never count as spending. The budget form also supports carrying leftover into the next month.
+- **Savings goals** — create a goal from the Budgets tab with a target, icon, and optional emergency-fund flag. Add contributions as you save; progress is shown on the Budgets tab and the goal flips to *achieved* when fully funded.
 - **CSV export** — **Settings → Export CSV** builds a spreadsheet of every transaction or the current month and opens the Android share sheet. The file is written to the app cache; nothing is uploaded.
-- **Daily reminder** — **Settings → Daily reminder** schedules one local notification per day. Android 13+ asks for notification permission on first save; no account or server is involved.
+- **Daily reminder** - **Settings → Daily reminder** schedules one local notification per day. Android 13+ asks for notification permission on first save; no account or server is involved.
+- **Local LLM** - **Settings → Local LLM** connects Ollama or an OpenAI-compatible server (LM Studio, llama.cpp, vLLM, LocalAI, OpenAI, and others). Enter the server URL, optional password / API key, and model; load the server's installed models and test the connection. Chat uses the local model first and falls back to Cloudflare Workers AI when no local LLM is configured. On a computer, use its LAN IP (for example `http://192.168.1.20:11434`) and make sure Ollama listens on `0.0.0.0`. Android builds allow cleartext HTTP for LAN servers; keep them on a trusted network or put HTTPS in front when exposing them.
 
 All deletes are soft (`deleted_at`), so nothing is physically removed — that keeps the door open for sync and tombstones later.
 
@@ -71,6 +73,10 @@ npm run build:apk
 ```
 
 The first build asks EAS to generate an Android keystore — accept it and let EAS store the credentials. When the build finishes, open the printed URL, download the `.apk`, and install it on an Android phone (allow "install unknown apps" if prompted). `eas.json` defines the `preview` profile as an APK and the `production` profile as an AAB for Google Play.
+
+Android builds are restricted to `arm64-v8a` via the `expo-build-properties` plugin in `app.json`, keeping the APK smaller. Install it on a physical 64-bit ARM phone; it will not run on x86/x86_64 emulators.
+
+Release builds also enable cleartext HTTP (`usesCleartextTraffic`) so the app can reach local Ollama and OpenAI-compatible servers on your LAN. Keep those servers on a trusted network; use HTTPS if exposing them beyond it.
 
 ## Collaborating
 
@@ -104,9 +110,13 @@ src/
     (tabs)/index.tsx          # Home: net worth, month cashflow, accounts, recent
     (tabs)/accounts.tsx       # accounts, balances, net worth, archive
     (tabs)/transactions.tsx   # ledger with type/account/category filters
-    (tabs)/budgets.tsx        # monthly budget progress
-    (tabs)/insights.tsx       # category donut + daily trend
-    settings.tsx              # preferences, import/export, reminders, app info
+    budgets.tsx               # monthly budget progress + savings goals
+    (tabs)/insights.tsx       # category donut, daily trend, cashflow trend, net worth, by-account
+    goal-form.tsx             # create/edit savings goal + contributions
+    settings.tsx              # preferences, Local LLM, import/export, reminders, app info
+    llm-settings.tsx          # Ollama / OpenAI-compatible URL, auth, model list, test
+    chat-settings.tsx         # Cloudflare fallback + assistant answer tuning
+    (tabs)/chat.tsx           # spending assistant chat
     account-form.tsx          # add/edit/archive an account
     add.tsx                   # add expense/income/transfer modal
     edit/[id].tsx             # edit/delete an entry modal
@@ -116,6 +126,7 @@ src/
     category-form.tsx         # new/edit-category modal
     export.tsx                # CSV export modal
     import-statement.tsx      # file picker, column mapper, import preview
+    statement-history.tsx     # past imports with undo
     reminder.tsx              # daily reminder modal
   db/
     schema.ts                 # Drizzle table definitions
@@ -132,14 +143,19 @@ src/
     categories/repository.ts  # seed, create, update, soft delete
     categories/CategoryForm.tsx
     statements/               # parsers, PDF text extraction, column mapping
+    statements/templates.ts   # per-account saved column templates
+    statements/repository.ts  # import write, history, undo
     insights/aggregate.ts     # pure currency/category/daily/month comparison
+    insights/CashflowTrend.tsx # per-month income vs expense bars
+    insights/NetWorthSparkline.tsx # month-end net worth line chart
     insights/CategoryDonut.tsx
     insights/DailyTrendChart.tsx
     insights/MonthChangeCard.tsx
-    budgets/repository.ts     # monthly budget lookup, upsert, soft delete
+    budgets/repository.ts     # budget-limit lookup/upsert/soft-delete (v2)
     budgets/progress.ts       # pure spend-vs-budget math and thresholds
     budgets/BudgetSummaryCard.tsx
     budgets/BudgetForm.tsx
+    goals/repository.ts       # savings-goal CRUD, contributions, progress
     settings/repository.ts    # key/value settings incl. currency
     settings/useCurrency.ts   # live currency preference
     export/csv.ts             # pure RFC 4180 CSV builder
@@ -149,6 +165,10 @@ src/
     reminders/useReminderSettings.ts
     reminders/notifications.ts # local notification scheduling + permission
     reminders/ReminderForm.tsx
+    llm/configSchema.ts       # pure local LLM config validation
+    llm/config.ts             # persisted local LLM connection
+    llm/client.ts             # Ollama + OpenAI-compatible model list/chat client
+    chat/ragAdapter.ts        # spending snapshot + local/Cloudflare selection
   lib/
     money.ts                  # parse/format integer minor units
     dates.ts                  # local calendar-date helpers
@@ -161,8 +181,8 @@ src/
 - `accounts` — name, type (`bank`, `cash`, `wallet`, `credit_card`, `investment`, `loan`), currency, opening balance, liability flag, credit limit, archive flag, timestamps, `deleted_at`
 - `transactions` — `account_id`, type (`expense`, `income`, `transfer`, `investment`, `adjustment`), `amount_minor`, `currency`, `category_id`, `transfer_account_id` (transfers only), status, fingerprint, `occurred_on` (`YYYY-MM-DD`), note, timestamps, `deleted_at`
 - `categories` — name, emoji, color, sort order, timestamps, `deleted_at`
-- `budgets` — legacy per-month limit, still used by the current budget UI
-- `budget_limits`, `savings_goals`, `goal_contributions` — schema v2 foundations for category budgets and goals
+- `budgets` — legacy per-month limit, kept for reference; the app now uses `budget_limits`
+- `budget_limits`, `savings_goals`, `goal_contributions` — category/account budgets, goals, emergency fund
 - `statement_templates`, `statement_imports` — import mappings and history
 - `settings` — key/value
 
@@ -201,10 +221,11 @@ The `.sql` import pipeline requires both `babel.config.js` (`babel-plugin-inline
 - [x] **M6** CSV export, daily reminder, settings
 - [x] **M7** PDF statement import, text extraction, visual column mapper, saved templates
 - [x] **M8** Accounts, income, transfers, net worth, five-tab finance layout, statement import history groundwork
-- [ ] **M9** Per-account import templates, import history screen, reconciliation and duplicate review
-- [ ] **M10** Category budgets, savings goals, emergency fund, budget alerts
-- [ ] **M11** Account/category analytics, income-vs-expense trends, richer dashboard
-- [ ] **M12** App icon, EAS Build (APK/AAB), Play Console release
+- [x] **M9** Per-account import templates, import history with undo, duplicate skipping
+- [x] **M10** Balance reconciliation and richer duplicate review *(deferred; diagnostics show balance match rate)*
+- [x] **M11** Category budgets, savings goals, emergency fund, budget alerts
+- [x] **M12** Account/category analytics, income-vs-expense trends, net worth history sparkline
+- [ ] **M13** App icon, EAS Build (APK/AAB), Play Console release
 
 ## Known next steps
 

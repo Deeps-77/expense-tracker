@@ -69,10 +69,19 @@ export default function CurrencyScreen() {
                   styles.symbolCircle,
                   selected && styles.symbolCircleSelected,
                 ]}>
-                <Text style={styles.symbol}>{option.symbol}</Text>
+                <Text
+                  style={[styles.symbol, selected && styles.symbolSelected]}>
+                  {option.symbol}
+                </Text>
               </View>
               <View style={styles.optionBody}>
-                <Text style={styles.optionName}>{option.name}</Text>
+                <Text
+                  style={[
+                    styles.optionName,
+                    selected && styles.optionNameSelected,
+                  ]}>
+                  {option.name}
+                </Text>
                 <Text style={styles.optionCode}>{option.code}</Text>
               </View>
               {busy ? (
@@ -83,7 +92,13 @@ export default function CurrencyScreen() {
                   size={22}
                   color={colors.primary}
                 />
-              ) : null}
+              ) : (
+                <Ionicons
+                  name="ellipse-outline"
+                  size={22}
+                  color={colors.border}
+                />
+              )}
             </Pressable>
           );
         })}
@@ -91,7 +106,7 @@ export default function CurrencyScreen() {
 
       <Text style={styles.footnote}>
         New expenses use this currency. Existing expenses keep the currency
-        they were saved in, so a month can show separate totals after a change.
+        they were saved in.
       </Text>
     </ScrollView>
   );
@@ -111,13 +126,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
-    paddingHorizontal: spacing.lg,
     overflow: 'hidden',
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
   },
   rowDivider: {
@@ -146,6 +161,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.text,
   },
+  symbolSelected: {
+    color: colors.primary,
+  },
   optionBody: {
     flex: 1,
     gap: 2,
@@ -154,6 +172,10 @@ const styles = StyleSheet.create({
     fontSize: typography.body,
     fontWeight: '600',
     color: colors.text,
+  },
+  optionNameSelected: {
+    color: colors.primary,
+    fontWeight: '700',
   },
   optionCode: {
     fontSize: typography.caption,

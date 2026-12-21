@@ -10,10 +10,15 @@ export function transactionFingerprint(
   occurredOn: string,
   amountMinor: number,
   note: string,
+  type?: string,
 ): string {
   const normalizedNote = note
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
-  return `${occurredOn}|${amountMinor}|${normalizedNote}`;
+  const base = `${occurredOn}|${amountMinor}|${normalizedNote}`;
+  // Expenses keep the legacy fingerprint format so re-imports still dedupe
+  // against rows imported before income support; income gets a suffix so a
+  // same-day, same-amount credit is never mistaken for a debit duplicate.
+  return type === 'income' ? `${base}|income` : base;
 }

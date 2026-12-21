@@ -156,7 +156,18 @@ export interface ParsedStatementAmount {
   amountMinor: number;
   isNegative: boolean;
   isCreditMarker: boolean;
+  isDebitMarker: boolean;
   detectedCurrency?: CurrencyCode;
+}
+
+/**
+ * Detects a trailing Dr/Cr marker, spaced ("500.00 CR") or attached to the
+ * digits ("500.00CR"). A following letter (as in "CREDIT") does not count.
+ */
+function amountDirectionMarker(text: string): 'credit' | 'debit' | null {
+  const match = /(?:^|[^A-Za-z])(CR|DR)(?:[^A-Za-z]|$)/i.exec(text);
+  if (!match) return null;
+  return match[1].toUpperCase() === 'CR' ? 'credit' : 'debit';
 }
 
 function detectCurrency(text: string): CurrencyCode | undefined {
@@ -194,7 +205,12 @@ export function parseStatementAmount(
     if (amountMinor <= 0 || amountMinor > MAX_AMOUNT_MINOR) {
       return null;
     }
-    return { amountMinor, isNegative, isCreditMarker: false };
+    return {
+      amountMinor,
+      isNegative,
+      isCreditMarker: false,
+      isDebitMarker: false,
+    };
   }
 
   const original = raw.trim();
@@ -203,11 +219,15 @@ export function parseStatementAmount(
   }
 
   const detectedCurrency = detectCurrency(original);
-  const isCreditMarker = /\bCR\b/i.test(original);
+  const directionMarker = amountDirectionMarker(original);
+  const isCreditMarker = directionMarker === 'credit';
+  const isDebitMarker = directionMarker === 'debit';
   const isParenthesized = /^\(.*\)$/.test(original);
 
   let cleaned = original
     .replace(/\b(INR|USD|EUR|GBP|RS\.?|DR|CR)\b/gi, '')
+    // Attached trailing marker, e.g. "50000.00CR" / "450.00DR".
+    .replace(/(\d)(?:DR|CR)\s*\)?\s*$/i, '$1')
     .replace(/[₹$€£,\s()]/g, '');
 
   let isNegative = isParenthesized;
@@ -238,6 +258,7 @@ export function parseStatementAmount(
     amountMinor,
     isNegative,
     isCreditMarker,
+    isDebitMarker,
     detectedCurrency,
   };
 }
@@ -328,7 +349,10 @@ function detectColumns(headerRow: (string | number | null | undefined)[]): Colum
     }
   });
 
-  if (map.date === -1 || (map.amount === -1 && map.debit === -1)) {
+  if (
+    map.date === -1 ||
+    (map.amount === -1 && map.debit === -1 && map.credit === -1)
+  ) {
     return null;
   }
 
@@ -404,49 +428,115 @@ export function extractRowsFromTable(
   return rows;
 }
 
-function resolveRowExpenseAmount(
+function resolveRowAmount(
   row: RawStatementRow,
   hasMixedSignedAmounts: boolean,
-): { amountMinor: number; detectedCurrency?: CurrencyCode } | null {
+): {
+  amountMinor: number;
+  detectedCurrency?: CurrencyCode;
+  type: 'expense' | 'income';
+} | null {
   const typeLower = row.typeRaw?.trim().toLowerCase() ?? '';
-  if (
-    typeLower === 'credit' ||
-    typeLower === 'cr' ||
-    typeLower === 'income' ||
-    typeLower === 'deposit'
-  ) {
-    return null;
-  }
 
-  // Prefer explicit Debit column when present.
+  // Split Debit/Credit columns are authoritative: a value in the Credit
+  // column is money in (income), never an expense. Checked before the
+  // free-text type so a stray "debit" label (e.g. from a narration) cannot
+  // flip a credit-column amount.
   if (row.debitRaw !== undefined || row.creditRaw !== undefined) {
     const debit = parseStatementAmount(row.debitRaw);
     if (debit && !debit.isCreditMarker) {
       return {
         amountMinor: debit.amountMinor,
         detectedCurrency: debit.detectedCurrency,
+        type: 'expense',
       };
     }
-    // Row only has a credit/deposit value → skip.
+    if (debit?.isCreditMarker) {
+      return {
+        amountMinor: debit.amountMinor,
+        detectedCurrency: debit.detectedCurrency,
+        type: 'income',
+      };
+    }
     const credit = parseStatementAmount(row.creditRaw);
     if (credit) {
-      return null;
+      return {
+        amountMinor: credit.amountMinor,
+        detectedCurrency: credit.detectedCurrency,
+        type: 'income',
+      };
     }
+    // Both columns blank/zero on this row: fall through to the amount.
   }
 
   const parsed = parseStatementAmount(row.amountRaw);
-  if (!parsed || parsed.isCreditMarker) {
+  if (!parsed) {
     return null;
   }
 
-  // If the statement uses +/- signs in a single Amount column, negative = expense, positive = income.
-  if (hasMixedSignedAmounts && !parsed.isNegative) {
-    return null;
+  // Explicit Dr/Cr suffix on the amount itself wins over every other hint.
+  if (parsed.isCreditMarker) {
+    return {
+      amountMinor: parsed.amountMinor,
+      detectedCurrency: parsed.detectedCurrency,
+      type: 'income',
+    };
+  }
+  if (parsed.isDebitMarker) {
+    return {
+      amountMinor: parsed.amountMinor,
+      detectedCurrency: parsed.detectedCurrency,
+      type: 'expense',
+    };
+  }
+
+  // An explicit type column (Dr/Cr, Credit/Debit, …) comes next.
+  if (
+    typeLower === 'credit' ||
+    typeLower === 'cr' ||
+    typeLower === 'income' ||
+    typeLower === 'deposit'
+  ) {
+    return {
+      amountMinor: parsed.amountMinor,
+      detectedCurrency: parsed.detectedCurrency,
+      type: 'income',
+    };
+  }
+  if (
+    typeLower === 'debit' ||
+    typeLower === 'dr' ||
+    typeLower === 'expense' ||
+    typeLower === 'withdrawal'
+  ) {
+    return {
+      amountMinor: parsed.amountMinor,
+      detectedCurrency: parsed.detectedCurrency,
+      type: 'expense',
+    };
+  }
+
+  // Signed single Amount column: negative (or parenthesised) is money out,
+  // and a positive amount alongside negatives is money in.
+  if (parsed.isNegative) {
+    return {
+      amountMinor: parsed.amountMinor,
+      detectedCurrency: parsed.detectedCurrency,
+      type: 'expense',
+    };
+  }
+  if (hasMixedSignedAmounts) {
+    return {
+      amountMinor: parsed.amountMinor,
+      detectedCurrency: parsed.detectedCurrency,
+      type: 'income',
+    };
   }
 
   return {
     amountMinor: parsed.amountMinor,
     detectedCurrency: parsed.detectedCurrency,
+    type: 'expense',
   };
 }
 
@@ -477,7 +567,7 @@ export function normalizeStatementRows(
 
   rows.forEach((row, index) => {
     const dateInfo = parseStatementDate(row.dateRaw);
-    const amountInfo = resolveRowExpenseAmount(row, hasMixedSignedAmounts);
+    const amountInfo = resolveRowAmount(row, hasMixedSignedAmounts);
 
     if (!dateInfo || !amountInfo) {
       skippedRows += 1;
@@ -494,6 +584,7 @@ export function normalizeStatementRows(
 
     expenses.push({
       tempId: `stmt_${index}_${dateInfo.dateKey}`,
+      type: amountInfo.type,
       occurredOn: dateInfo.dateKey,
       monthKey: dateInfo.monthKey,
       amountMinor: amountInfo.amountMinor,

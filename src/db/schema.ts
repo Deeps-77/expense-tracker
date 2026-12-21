@@ -45,6 +45,8 @@ export const accounts = sqliteTable(
     openingBalanceMinor: integer('opening_balance_minor')
       .notNull()
       .default(0),
+    /** Optional "YYYY-MM-DD" date from which openingBalanceMinor applies. */
+    openingBalanceDate: text('opening_balance_date'),
     /** Optional credit limit for cards, in minor units. */
     creditLimitMinor: integer('credit_limit_minor'),
     icon: text('icon').notNull().default('🏦'),
@@ -62,6 +64,28 @@ export const accounts = sqliteTable(
     check(
       'accounts_type_valid',
       sql`${table.type} IN ('bank', 'cash', 'credit_card', 'wallet', 'investment', 'loan')`,
+    ),
+  ],
+);
+
+export const accountOpeningBalances = sqliteTable(
+  'account_opening_balances',
+  {
+    id: text('id').primaryKey(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    /** Calendar month key "YYYY-MM". */
+    month: text('month').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    deletedAt: integer('deleted_at'),
+  },
+  (table) => [
+    uniqueIndex('account_opening_balances_account_month_idx').on(
+      table.accountId,
+      table.month,
     ),
   ],
 );
@@ -221,6 +245,10 @@ export const savingsGoals = sqliteTable(
     /** Optional account the goal is saved in. */
     accountId: text('account_id').references(() => accounts.id),
     targetDate: text('target_date'),
+    /** The emergency fund is highlighted with months-of-coverage math. */
+    isEmergency: integer('is_emergency', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     emoji: text('emoji').notNull().default('🎯'),
     color: text('color').notNull().default('#0EA5E9'),
     status: text('status', { enum: ['active', 'achieved', 'archived'] })

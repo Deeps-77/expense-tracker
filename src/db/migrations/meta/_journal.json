@@ -15,6 +15,27 @@
       "when": 1797257144134,
       "tag": "0001_gray_killmonger",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797258528614,
+      "tag": "0002_acoustic_supreme_intelligence",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797663941756,
+      "tag": "0003_boring_thunderbolts",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797664944749,
+      "tag": "0004_dizzy_leader",
+      "breakpoints": true
     }
   ]
 }

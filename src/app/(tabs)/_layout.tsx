@@ -30,6 +30,7 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
+        tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.textMuted,
         tabBarStyle: {
@@ -63,17 +64,10 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="budgets"
+        name="chat"
         options={{
-          title: 'Budgets',
-          tabBarIcon: tabIcon('flag-outline'),
-        }}
-      />
-      <Tabs.Screen
-        name="insights"
-        options={{
-          title: 'Insights',
-          tabBarIcon: tabIcon('stats-chart-outline'),
+          title: 'Chat',
+          tabBarIcon: tabIcon('chatbubble-ellipses-outline'),
         }}
       />
     </Tabs>
