@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -21,6 +21,7 @@ import { transactionsQuery } from '@/features/transactions/repository';
 import {
   currentMonthKey,
   formatMonthLabel,
+  isMonthKey,
   shiftMonthKey,
 } from '@/lib/dates';
 import { formatMoneyMinor } from '@/lib/money';
@@ -28,7 +29,10 @@ import { colors, radius, spacing, typography } from '@/ui/theme';
 
 export default function BudgetsScreen() {
   const preferredCurrency = useCurrency();
-  const [monthKey, setMonthKey] = useState(() => currentMonthKey());
+  const { month } = useLocalSearchParams<{ month?: string }>();
+  const [monthKey, setMonthKey] = useState(() =>
+    isMonthKey(month) ? month : currentMonthKey(),
+  );
 
   const { data: budgetData, error: budgetError } = useLiveQuery(
     budgetLimitQuery(monthKey),
