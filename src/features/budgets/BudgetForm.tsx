@@ -223,8 +223,8 @@ function BudgetEditor({ initialMonthKey, initialBudget }: BudgetEditorProps) {
         ) : null}
 
         <Text style={styles.footnote}>
-          To set a budget for another month, pick that month on Home first and
-          open the budget card there.
+          To set a budget for another month, pick that month on the Budgets
+          tab first and open the budget card there.
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>

@@ -1,0 +1,362 @@
+import {
+  and,
+  asc,
+  count,
+  eq,
+  isNull,
+  max,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
+import { randomUUID } from 'expo-crypto';
+
+import { db } from '@/db/client';
+import { accounts, transactions, type Account } from '@/db/schema';
+import { isCurrencyCode } from '@/lib/constants';
+
+export type AccountType =
+  | 'bank'
+  | 'cash'
+  | 'wallet'
+  | 'credit_card'
+  | 'investment'
+  | 'loan';
+
+export interface AccountTypeOption {
+  value: AccountType;
+  label: string;
+  emoji: string;
+  color: string;
+  /** Credit cards and loans subtract from net worth. */
+  liability: boolean;
+  hint: string;
+}
+
+export const ACCOUNT_TYPES: readonly AccountTypeOption[] = [
+  {
+    value: 'bank',
+    label: 'Bank',
+    emoji: '🏦',
+    color: '#2563EB',
+    liability: false,
+    hint: 'Savings or current account',
+  },
+  {
+    value: 'cash',
+    label: 'Cash',
+    emoji: '💵',
+    color: '#059669',
+    liability: false,
+    hint: 'Money in your wallet',
+  },
+  {
+    value: 'wallet',
+    label: 'Wallet',
+    emoji: '📱',
+    color: '#7C3AED',
+    liability: false,
+    hint: 'UPI or digital wallet',
+  },
+  {
+    value: 'credit_card',
+    label: 'Credit card',
+    emoji: '💳',
+    color: '#DC2626',
+    liability: true,
+    hint: 'What you owe on the card',
+  },
+  {
+    value: 'investment',
+    label: 'Investment',
+    emoji: '📈',
+    color: '#0EA5E9',
+    liability: false,
+    hint: 'Stocks, mutual funds, gold',
+  },
+  {
+    value: 'loan',
+    label: 'Loan',
+    emoji: '🏠',
+    color: '#D97706',
+    liability: true,
+    hint: 'Home, car, or personal loan',
+  },
+] as const;
+
+export function accountTypeOption(type: AccountType): AccountTypeOption {
+  return ACCOUNT_TYPES.find((option) => option.value === type) ?? ACCOUNT_TYPES[0];
+}
+
+export interface AccountInput {
+  name: string;
+  type: AccountType;
+  institution?: string | null;
+  currency: string;
+  openingBalanceMinor: number;
+  creditLimitMinor?: number | null;
+}
+
+/** Accounts in display order, for pickers and settings screens. */
+export function accountsQuery(
+  options: { includeArchived?: boolean } = {},
+) {
+  const conditions: SQL[] = [isNull(accounts.deletedAt)];
+  if (!options.includeArchived) {
+    conditions.push(eq(accounts.archived, false));
+  }
+
+  return db
+    .select()
+    .from(accounts)
+    .where(and(...conditions))
+    .orderBy(asc(accounts.sortOrder), asc(accounts.name));
+}
+
+/**
+ * Every account with its live balance in minor units.
+ *
+ * A transfer is a single row, so its amount is subtracted from the source
+ * account and added to the destination account. Income and adjustments add,
+ * expenses and investments subtract. The opening balance is the starting
+ * point. Liability balances are signed (a card you owe 10,000 has -1,000,000),
+ * which keeps net worth a plain sum.
+ *
+ * Archived accounts are excluded by default, but net worth asks for them:
+ * hiding an old card must not make a debt disappear.
+ */
+export function accountBalancesQuery(
+  options: { includeArchived?: boolean } = {},
+) {
+  const conditions: SQL[] = [isNull(accounts.deletedAt)];
+  if (!options.includeArchived) {
+    conditions.push(eq(accounts.archived, false));
+  }
+
+  return db
+    .select({
+      id: accounts.id,
+      name: accounts.name,
+      type: accounts.type,
+      isLiability: accounts.isLiability,
+      institution: accounts.institution,
+      currency: accounts.currency,
+      openingBalanceMinor: accounts.openingBalanceMinor,
+      creditLimitMinor: accounts.creditLimitMinor,
+      icon: accounts.icon,
+      color: accounts.color,
+      sortOrder: accounts.sortOrder,
+      archived: accounts.archived,
+      balanceMinor: sql<number>`(
+        ${accounts.openingBalanceMinor} + COALESCE((
+          SELECT SUM(CASE
+            WHEN t.account_id = ${accounts.id} AND t.type IN ('income', 'adjustment') THEN t.amount_minor
+            WHEN t.account_id = ${accounts.id} THEN -t.amount_minor
+            WHEN t.transfer_account_id = ${accounts.id} AND t.type = 'transfer' THEN t.amount_minor
+            ELSE 0
+          END)
+          FROM transactions t
+          WHERE t.deleted_at IS NULL
+            AND (t.account_id = ${accounts.id} OR t.transfer_account_id = ${accounts.id})
+        ), 0)
+      )`
+        .mapWith(Number)
+        .as('balance_minor'),
+    })
+    .from(accounts)
+    .where(and(...conditions))
+    .orderBy(asc(accounts.sortOrder), asc(accounts.name));
+}
+
+export type AccountWithBalance = Awaited<
+  ReturnType<typeof accountBalancesQuery>
+>[number];
+
+export async function getAccountById(id: string): Promise<Account | null> {
+  const [row] = await db
+    .select()
+    .from(accounts)
+    .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)))
+    .limit(1);
+  return row ?? null;
+}
+
+function validateInput(input: AccountInput): void {
+  const name = input.name.trim();
+  if (!name) {
+    throw new Error('Give the account a name.');
+  }
+  if (name.length > 60) {
+    throw new Error('Account names must be 60 characters or fewer.');
+  }
+  if (!isCurrencyCode(input.currency)) {
+    throw new Error('Choose a supported currency.');
+  }
+  if (!Number.isSafeInteger(input.openingBalanceMinor)) {
+    throw new Error('Enter a valid opening balance.');
+  }
+  if (
+    input.creditLimitMinor != null &&
+    (!Number.isSafeInteger(input.creditLimitMinor) ||
+      input.creditLimitMinor <= 0)
+  ) {
+    throw new Error('Credit limit must be a positive amount.');
+  }
+}
+
+export async function addAccount(input: AccountInput): Promise<string> {
+  validateInput(input);
+
+  const id = randomUUID();
+  const now = Date.now();
+  const [highest] = await db
+    .select({ sortOrder: max(accounts.sortOrder) })
+    .from(accounts);
+  const type = accountTypeOption(input.type);
+
+  await db.insert(accounts).values({
+    id,
+    name: input.name.trim(),
+    type: input.type,
+    isLiability: type.liability,
+    institution: input.institution?.trim() || null,
+    currency: input.currency,
+    openingBalanceMinor: input.openingBalanceMinor,
+    creditLimitMinor: input.creditLimitMinor ?? null,
+    icon: type.emoji,
+    color: type.color,
+    sortOrder: (highest?.sortOrder ?? -1) + 1,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  return id;
+}
+
+export async function updateAccount(
+  id: string,
+  input: AccountInput,
+): Promise<void> {
+  validateInput(input);
+  const type = accountTypeOption(input.type);
+
+  const [existing] = await db
+    .select({ currency: accounts.currency })
+    .from(accounts)
+    .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)))
+    .limit(1);
+
+  if (!existing) {
+    throw new Error('This account no longer exists.');
+  }
+
+  if (existing.currency !== input.currency) {
+    const usageCount = await countAccountTransactions(id);
+    if (usageCount > 0) {
+      throw new Error(
+        `This account already has ${existing.currency} transactions. Create a new account for a different currency.`,
+      );
+    }
+  }
+
+  await db
+    .update(accounts)
+    .set({
+      name: input.name.trim(),
+      type: input.type,
+      isLiability: type.liability,
+      institution: input.institution?.trim() || null,
+      currency: input.currency,
+      openingBalanceMinor: input.openingBalanceMinor,
+      creditLimitMinor: input.creditLimitMinor ?? null,
+      icon: type.emoji,
+      color: type.color,
+      updatedAt: Date.now(),
+    })
+    .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)));
+}
+
+/**
+ * Hides an account from pickers without deleting its history. Net worth still
+ * includes archived balances. The last active account cannot be archived so
+ * there is always somewhere to record a new transaction.
+ */
+export async function setAccountArchived(
+  id: string,
+  archived: boolean,
+): Promise<void> {
+  if (archived) {
+    const [active] = await db
+      .select({ accountCount: count() })
+      .from(accounts)
+      .where(and(isNull(accounts.deletedAt), eq(accounts.archived, false)));
+
+    if ((active?.accountCount ?? 0) <= 1) {
+      throw new Error('Keep at least one active account for new transactions.');
+    }
+  }
+
+  await db
+    .update(accounts)
+    .set({ archived, updatedAt: Date.now() })
+    .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)));
+}
+
+/**
+ * Soft-deletes an account. An account with history cannot be removed, because
+ * that would orphan transactions; the UI asks the user to keep it instead.
+ * The last remaining account is also protected so the app always has a home
+ * for new transactions.
+ */
+export async function softDeleteAccount(id: string): Promise<void> {
+  const [usage] = await db
+    .select({ usageCount: count() })
+    .from(transactions)
+    .where(
+      and(
+        or(
+          eq(transactions.accountId, id),
+          eq(transactions.transferAccountId, id),
+        ),
+        isNull(transactions.deletedAt),
+      ),
+    );
+
+  if ((usage?.usageCount ?? 0) > 0) {
+    throw new Error(
+      'This account has transactions. Delete or move them first, or keep the account.',
+    );
+  }
+
+  const [remaining] = await db
+    .select({ accountCount: count() })
+    .from(accounts)
+    .where(and(isNull(accounts.deletedAt), eq(accounts.archived, false)));
+
+  if ((remaining?.accountCount ?? 0) <= 1) {
+    throw new Error('Keep at least one account for new transactions.');
+  }
+
+  const now = Date.now();
+  await db
+    .update(accounts)
+    .set({ deletedAt: now, updatedAt: now })
+    .where(eq(accounts.id, id));
+}
+
+/** Number of non-deleted transactions attached to an account. */
+export async function countAccountTransactions(id: string): Promise<number> {
+  const [row] = await db
+    .select({ usageCount: count() })
+    .from(transactions)
+    .where(
+      and(
+        or(
+          eq(transactions.accountId, id),
+          eq(transactions.transferAccountId, id),
+        ),
+        isNull(transactions.deletedAt),
+      ),
+    );
+  return row?.usageCount ?? 0;
+}

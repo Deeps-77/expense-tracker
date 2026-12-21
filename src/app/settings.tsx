@@ -8,7 +8,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { formatReminderTime } from '@/features/reminders/reminder';
 import { useReminderSettings } from '@/features/reminders/useReminderSettings';
@@ -27,13 +26,11 @@ export default function SettingsScreen() {
   const reminder = useReminderSettings();
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Settings</Text>
-
-        <Text style={styles.sectionLabel}>Preferences</Text>
+    <ScrollView
+      style={styles.safeArea}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}>
+      <Text style={styles.sectionLabel}>Preferences</Text>
         <View style={styles.card}>
           <Pressable
             accessibilityRole="button"
@@ -195,6 +192,34 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
 
+        <Text style={styles.sectionLabel}>Data</Text>
+        <View style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Import statement"
+            onPress={() => router.push('/import-statement')}
+            style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
+            <View style={styles.rowLead}>
+              <View style={styles.iconCircle}>
+                <Ionicons
+                  name="document-text-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.label}>Import statement</Text>
+                <Text style={styles.hint}>PDF, Excel, or CSV</Text>
+              </View>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+        </View>
+
         <Text style={styles.sectionLabel}>About</Text>
         <View style={styles.card}>
           {INFO_ROWS.map((row, index) => (
@@ -216,7 +241,6 @@ export default function SettingsScreen() {
           migration.
         </Text>
       </ScrollView>
-    </SafeAreaView>
   );
 }
 
@@ -228,13 +252,6 @@ const styles = StyleSheet.create({
   content: {
     padding: spacing.lg,
     paddingBottom: spacing.xxl,
-  },
-  title: {
-    marginTop: spacing.md,
-    fontSize: typography.title,
-    fontWeight: '800',
-    color: colors.text,
-    letterSpacing: -0.5,
   },
   sectionLabel: {
     marginTop: spacing.xl,

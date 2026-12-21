@@ -12,9 +12,16 @@ import { db } from '@/db/client';
 import { categories, transactions } from '@/db/schema';
 import { monthStart, nextMonthStart } from '@/lib/dates';
 
+export type ExportTransactionType =
+  | 'expense'
+  | 'income'
+  | 'transfer'
+  | 'investment'
+  | 'adjustment';
+
 export interface ExportTransaction {
   occurredOn: string;
-  type: 'expense' | 'income';
+  type: ExportTransactionType;
   categoryName: string | null;
   amountMinor: number;
   currency: string;
