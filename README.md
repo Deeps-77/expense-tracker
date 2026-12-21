@@ -73,6 +73,8 @@ npm run build:apk
 
 The first build asks EAS to generate an Android keystore — accept it and let EAS store the credentials. When the build finishes, open the printed URL, download the `.apk`, and install it on an Android phone (allow "install unknown apps" if prompted). `eas.json` defines the `preview` profile as an APK and the `production` profile as an AAB for Google Play.
 
+Android builds are restricted to `arm64-v8a` via the `expo-build-properties` plugin in `app.json`, keeping the APK smaller. Install it on a physical 64-bit ARM phone; it will not run on x86/x86_64 emulators.
+
 ## Collaborating
 
 The repository is public, but only invited collaborators can push to it. The owner can add teammates via **GitHub → Settings → Collaborators → Add people**.
