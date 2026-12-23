@@ -78,6 +78,8 @@ Android builds are restricted to `arm64-v8a` via the `expo-build-properties` plu
 
 Release builds also enable cleartext HTTP (`usesCleartextTraffic`) so the app can reach local Ollama and OpenAI-compatible servers on your LAN. Keep those servers on a trusted network; use HTTPS if exposing them beyond it.
 
+The preview APK is size-optimized for internal sideloading: R8 minification, resource shrinking, PNG crunching, bundle compression, and legacy (compressed native library) packaging; unused native modules are excluded from autolinking; only one icon font (a 22 KB Ionicons subset) and the referenced app images are bundled; PDF text extraction skips unused image decoders; and statement import uses the compact SheetJS build. The resulting `arm64-v8a` standalone APK is about 14.9 MB (14.25 MiB).
+
 ## Collaborating
 
 The repository is public, but only invited collaborators can push to it. The owner can add teammates via **GitHub → Settings → Collaborators → Add people**.
