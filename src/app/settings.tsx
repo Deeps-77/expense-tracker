@@ -1,4 +1,4 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/ui/Ionicons';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import {

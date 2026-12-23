@@ -1,4 +1,4 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/ui/Ionicons';
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { MonthComparison } from '@/features/insights/aggregate';
