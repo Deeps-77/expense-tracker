@@ -1,4 +1,4 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/ui/Ionicons';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { asc, isNull } from 'drizzle-orm';
 import { router } from 'expo-router';

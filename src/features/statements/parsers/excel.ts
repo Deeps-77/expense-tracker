@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import * as XLSX from 'xlsx/dist/xlsx.full.min.js';
 
 import { extractRowsFromTable } from '@/features/statements/normalizer';
 import type { RawStatementRow } from '@/features/statements/types';
