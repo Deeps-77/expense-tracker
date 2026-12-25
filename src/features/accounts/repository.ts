@@ -19,6 +19,7 @@ import {
   type Account,
 } from '@/db/schema';
 import { isCurrencyCode } from '@/lib/constants';
+import { currentMonthKey } from '@/lib/dates';
 
 export type AccountType =
   | 'bank'
@@ -138,6 +139,29 @@ export function accountBalancesQuery(
   if (!options.includeArchived) {
     conditions.push(eq(accounts.archived, false));
   }
+  const currentMonth = currentMonthKey();
+  const anchorExists = sql`EXISTS (
+    SELECT 1 FROM account_opening_balances aob
+    WHERE aob.account_id = ${accounts.id}
+      AND aob.deleted_at IS NULL
+      AND aob.month <= ${currentMonth}
+  )`;
+  const latestAnchorMonth = sql`(
+    SELECT aob.month FROM account_opening_balances aob
+    WHERE aob.account_id = ${accounts.id}
+      AND aob.deleted_at IS NULL
+      AND aob.month <= ${currentMonth}
+    ORDER BY aob.month DESC
+    LIMIT 1
+  )`;
+  const latestAnchorAmount = sql`(
+    SELECT aob.amount_minor FROM account_opening_balances aob
+    WHERE aob.account_id = ${accounts.id}
+      AND aob.deleted_at IS NULL
+      AND aob.month <= ${currentMonth}
+    ORDER BY aob.month DESC
+    LIMIT 1
+  )`;
 
   return db
     .select({
@@ -154,7 +178,14 @@ export function accountBalancesQuery(
       sortOrder: accounts.sortOrder,
       archived: accounts.archived,
       balanceMinor: sql<number>`(
-        ${accounts.openingBalanceMinor} + COALESCE((
+        CASE
+          WHEN ${anchorExists} THEN ${latestAnchorAmount}
+          WHEN ${accounts.openingBalanceDate} IS NOT NULL
+            AND ${currentMonth} < substr(${accounts.openingBalanceDate}, 1, 7)
+            THEN 0
+          ELSE ${accounts.openingBalanceMinor}
+        END
+        + COALESCE((
           SELECT SUM(CASE
             WHEN t.account_id = ${accounts.id} AND t.type IN ('income', 'adjustment') THEN t.amount_minor
             WHEN t.account_id = ${accounts.id} THEN -t.amount_minor
@@ -164,6 +195,16 @@ export function accountBalancesQuery(
           FROM transactions t
           WHERE t.deleted_at IS NULL
             AND (t.account_id = ${accounts.id} OR t.transfer_account_id = ${accounts.id})
+            AND (
+              CASE
+                WHEN ${anchorExists}
+                  THEN substr(t.occurred_on, 1, 7) >= ${latestAnchorMonth}
+                WHEN ${accounts.openingBalanceDate} IS NOT NULL
+                  AND ${currentMonth} >= substr(${accounts.openingBalanceDate}, 1, 7)
+                  THEN t.occurred_on >= ${accounts.openingBalanceDate}
+                ELSE 1
+              END
+            )
         ), 0)
       )`
         .mapWith(Number)
@@ -237,14 +278,6 @@ export async function addAccount(input: AccountInput): Promise<string> {
     updatedAt: now,
   });
 
-  if (input.openingBalanceMinor !== 0 && input.openingBalanceDate) {
-    await setAccountOpeningBalanceForMonth(
-      id,
-      input.openingBalanceDate.slice(0, 7),
-      input.openingBalanceMinor,
-    );
-  }
-
   return id;
 }
 
@@ -256,7 +289,11 @@ export async function updateAccount(
   const type = accountTypeOption(input.type);
 
   const [existing] = await db
-    .select({ currency: accounts.currency })
+    .select({
+      currency: accounts.currency,
+      openingBalanceMinor: accounts.openingBalanceMinor,
+      openingBalanceDate: accounts.openingBalanceDate,
+    })
     .from(accounts)
     .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)))
     .limit(1);
@@ -274,6 +311,13 @@ export async function updateAccount(
     }
   }
 
+  const now = Date.now();
+  const previousOpeningMonth = existing.openingBalanceDate?.slice(0, 7) ?? null;
+  const nextOpeningMonth = input.openingBalanceDate?.slice(0, 7) ?? null;
+  const openingChanged =
+    previousOpeningMonth !== nextOpeningMonth ||
+    existing.openingBalanceMinor !== input.openingBalanceMinor;
+
   await db
     .update(accounts)
     .set({
@@ -287,9 +331,27 @@ export async function updateAccount(
       creditLimitMinor: input.creditLimitMinor ?? null,
       icon: type.emoji,
       color: type.color,
-      updatedAt: Date.now(),
+      updatedAt: now,
     })
     .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)));
+
+  // Older versions stored the initial opening balance as a monthly anchor too.
+  // Clear that legacy anchor when the opening balance changes so the account
+  // field (not the stale anchor) is authoritative. Statement corrections with
+  // a different amount are left untouched.
+  if (openingChanged && previousOpeningMonth) {
+    await db
+      .update(accountOpeningBalances)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(accountOpeningBalances.accountId, id),
+          eq(accountOpeningBalances.month, previousOpeningMonth),
+          eq(accountOpeningBalances.amountMinor, existing.openingBalanceMinor),
+          isNull(accountOpeningBalances.deletedAt),
+        ),
+      );
+  }
 }
 
 /**

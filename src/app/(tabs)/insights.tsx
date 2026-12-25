@@ -11,7 +11,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { accountsForTrendQuery } from '@/features/accounts/repository';
+import {
+  accountOpeningBalancesQuery,
+  accountsForTrendQuery,
+} from '@/features/accounts/repository';
 import { netWorthTrend } from '@/features/accounts/balances';
 import { CategoryDonut } from '@/features/insights/CategoryDonut';
 import { CashflowTrend, type CashflowMonthPoint } from '@/features/insights/CashflowTrend';
@@ -109,6 +112,10 @@ export default function InsightsScreen() {
   const trendKey = trendMonthKeys.join(',');
 
   const { data: trendAccountData } = useLiveQuery(accountsForTrendQuery(), []);
+  const { data: openingBalanceData } = useLiveQuery(
+    accountOpeningBalancesQuery(),
+    [],
+  );
   const { data: trendTxData } = useLiveQuery(
     transactionsForTrendQuery(nextMonthStart(monthKey)),
     [monthKey],
@@ -148,6 +155,7 @@ export default function InsightsScreen() {
       trendAccountData ?? [],
       trendTxData ?? [],
       trendMonthKeys,
+      openingBalanceData ?? [],
     );
     return all
       .filter((point) => point.currency === activeCurrency)
@@ -155,7 +163,13 @@ export default function InsightsScreen() {
         monthKey: point.monthKey,
         netMinor: point.netMinor,
       }));
-  }, [trendAccountData, trendTxData, trendMonthKeys, activeCurrency]);
+  }, [
+    trendAccountData,
+    trendTxData,
+    trendMonthKeys,
+    openingBalanceData,
+    activeCurrency,
+  ]);
 
   const accountSpend = useMemo(() => {
     const byAccount = new Map<

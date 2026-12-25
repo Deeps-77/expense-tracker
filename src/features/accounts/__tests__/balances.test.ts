@@ -281,4 +281,220 @@ describe('accountMonthlySummaries', () => {
         ?.balanceMinor,
     ).toBe(350_819);
   });
+
+  it('carries a single opening balance forward into later months automatically', () => {
+    const accounts = [
+      {
+        id: 'acc_canara',
+        name: 'Canara',
+        icon: '🏦',
+        currency: 'INR',
+        isLiability: false,
+        archived: false,
+        openingBalanceMinor: 0,
+        openingBalanceDate: '2026-11-01',
+      },
+    ];
+    const openingBalances = [
+      { accountId: 'acc_canara', month: '2026-11', amountMinor: 100_000 },
+    ];
+    const txs = [
+      {
+        accountId: 'acc_canara',
+        transferAccountId: null,
+        type: 'expense',
+        amountMinor: 10_000,
+        occurredOn: '2026-11-10',
+      },
+      {
+        accountId: 'acc_canara',
+        transferAccountId: null,
+        type: 'income',
+        amountMinor: 25_000,
+        occurredOn: '2026-12-05',
+      },
+      {
+        accountId: 'acc_canara',
+        transferAccountId: null,
+        type: 'expense',
+        amountMinor: 15_000,
+        occurredOn: '2027-01-03',
+      },
+    ];
+
+    const nov = accountMonthlySummaries(
+      accounts,
+      txs,
+      '2026-11',
+      openingBalances,
+    )[0];
+    expect(nov?.balanceMinor).toBe(90_000);
+
+    // December starts from November's closing balance plus December activity.
+    const dec = accountMonthlySummaries(
+      accounts,
+      txs,
+      '2026-12',
+      openingBalances,
+    )[0];
+    expect(dec).toMatchObject({
+      incomeMinor: 25_000,
+      expenseMinor: 0,
+      balanceMinor: 115_000,
+    });
+
+    const jan = accountMonthlySummaries(
+      accounts,
+      txs,
+      '2027-01',
+      openingBalances,
+    )[0];
+    expect(jan).toMatchObject({
+      incomeMinor: 0,
+      expenseMinor: 15_000,
+      balanceMinor: 100_000,
+    });
+  });
+
+  it('does not let a future correction anchor blank out earlier months', () => {
+    const accounts = [
+      {
+        id: 'acc_canara',
+        name: 'Canara',
+        icon: '🏦',
+        currency: 'INR',
+        isLiability: false,
+        archived: false,
+        openingBalanceMinor: 50_000,
+        openingBalanceDate: '2026-11-01',
+      },
+    ];
+    const openingBalances = [
+      { accountId: 'acc_canara', month: '2026-12', amountMinor: 200_000 },
+    ];
+    const txs = [
+      {
+        accountId: 'acc_canara',
+        transferAccountId: null,
+        type: 'expense',
+        amountMinor: 5_000,
+        occurredOn: '2026-11-08',
+      },
+      {
+        accountId: 'acc_canara',
+        transferAccountId: null,
+        type: 'income',
+        amountMinor: 7_000,
+        occurredOn: '2026-12-09',
+      },
+    ];
+
+    expect(
+      accountMonthlySummaries(accounts, txs, '2026-11', openingBalances)[0]
+        ?.balanceMinor,
+    ).toBe(45_000);
+    expect(
+      accountMonthlySummaries(accounts, txs, '2026-12', openingBalances)[0]
+        ?.balanceMinor,
+    ).toBe(207_000);
+    expect(
+      accountMonthlySummaries(accounts, txs, '2027-01', openingBalances)[0]
+        ?.balanceMinor,
+    ).toBe(207_000);
+  });
+
+  it('carries transfers between accounts forward across months', () => {
+    const accounts = [
+      {
+        id: 'acc_a',
+        name: 'A',
+        icon: '🏦',
+        currency: 'INR',
+        isLiability: false,
+        archived: false,
+        openingBalanceMinor: 0,
+      },
+      {
+        id: 'acc_b',
+        name: 'B',
+        icon: '🏦',
+        currency: 'INR',
+        isLiability: false,
+        archived: false,
+        openingBalanceMinor: 0,
+      },
+    ];
+    const openingBalances = [
+      { accountId: 'acc_a', month: '2026-11', amountMinor: 100_000 },
+      { accountId: 'acc_b', month: '2026-11', amountMinor: 0 },
+    ];
+    const txs = [
+      {
+        accountId: 'acc_a',
+        transferAccountId: 'acc_b',
+        type: 'transfer',
+        amountMinor: 30_000,
+        occurredOn: '2026-11-12',
+      },
+      {
+        accountId: 'acc_a',
+        transferAccountId: null,
+        type: 'expense',
+        amountMinor: 5_000,
+        occurredOn: '2026-12-02',
+      },
+    ];
+
+    const nov = accountMonthlySummaries(
+      accounts,
+      txs,
+      '2026-11',
+      openingBalances,
+    );
+    expect(nov[0]?.balanceMinor).toBe(70_000);
+    expect(nov[1]?.balanceMinor).toBe(30_000);
+
+    const dec = accountMonthlySummaries(
+      accounts,
+      txs,
+      '2026-12',
+      openingBalances,
+    );
+    expect(dec[0]?.balanceMinor).toBe(65_000);
+    expect(dec[1]?.balanceMinor).toBe(30_000);
+  });
+});
+
+describe('netWorthTrend with correction anchors', () => {
+  it('applies anchors from their month onward without changing earlier months', () => {
+    const accounts = [
+      { id: 'acc_a', currency: 'INR', openingBalanceMinor: 100_000 },
+    ];
+    const txs = [
+      {
+        accountId: 'acc_a',
+        transferAccountId: null,
+        type: 'income',
+        amountMinor: 10_000,
+        occurredOn: '2026-10-05',
+      },
+      {
+        accountId: 'acc_a',
+        transferAccountId: null,
+        type: 'expense',
+        amountMinor: 5_000,
+        occurredOn: '2026-12-03',
+      },
+    ];
+    const points = netWorthTrend(
+      accounts,
+      txs,
+      ['2026-09', '2026-10', '2026-11', '2026-12'],
+      [{ accountId: 'acc_a', month: '2026-12', amountMinor: 500_000 }],
+    );
+
+    expect(points.map((point) => point.netMinor)).toEqual([
+      100_000, 110_000, 110_000, 495_000,
+    ]);
+  });
 });

@@ -4,6 +4,8 @@ import type {
   ExtractedExpense,
   ParsedStatement,
   RawStatementRow,
+  StatementBalanceHints,
+  StatementBalances,
   StatementFormat,
 } from '@/features/statements/types';
 import {
@@ -225,7 +227,8 @@ export function parseStatementAmount(
   const isParenthesized = /^\(.*\)$/.test(original);
 
   let cleaned = original
-    .replace(/\b(INR|USD|EUR|GBP|RS\.?|DR|CR)\b/gi, '')
+    .replace(/\bRS\.?\s*/gi, '')
+    .replace(/\b(INR|USD|EUR|GBP|DR|CR)\b/gi, '')
     // Attached trailing marker, e.g. "50000.00CR" / "450.00DR".
     .replace(/(\d)(?:DR|CR)\s*\)?\s*$/i, '$1')
     .replace(/[₹$€£,\s()]/g, '');
@@ -263,15 +266,122 @@ export function parseStatementAmount(
   };
 }
 
+/**
+ * Parses a signed statement balance into minor units. Unlike transaction
+ * amounts, a balance may legitimately be zero. Parentheses, a leading minus,
+ * or a DR marker make it negative; a CR marker makes it positive.
+ */
+export function parseBalanceMinor(
+  raw: string | number | null | undefined,
+): number | null {
+  if (raw == null) {
+    return null;
+  }
+
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return null;
+    const minor = Math.round(Math.abs(raw) * MINOR_UNITS_PER_UNIT);
+    if (!Number.isSafeInteger(minor) || minor > MAX_AMOUNT_MINOR) {
+      return null;
+    }
+    return raw < 0 ? -minor : minor;
+  }
+
+  const original = raw.trim();
+  if (!original || original === '-' || original === '--') {
+    return null;
+  }
+
+  const directionMarker = amountDirectionMarker(original);
+  const isParenthesized = /^\(.*\)$/.test(original);
+
+  let cleaned = original
+    .replace(/\bRS\.?\s*/gi, '')
+    .replace(/\b(INR|USD|EUR|GBP|DR|CR)\b/gi, '')
+    .replace(/(\d)(?:DR|CR)\s*\)?\s*$/i, '$1')
+    .replace(/[₹$€£,\s()]/g, '');
+
+  let isNegative = isParenthesized;
+  if (cleaned.startsWith('-')) {
+    isNegative = true;
+    cleaned = cleaned.slice(1);
+  } else if (cleaned.startsWith('+')) {
+    cleaned = cleaned.slice(1);
+  }
+
+  if (!/^\d+(\.\d{1,4})?$/.test(cleaned)) {
+    return null;
+  }
+
+  const [whole, fraction = ''] = cleaned.split('.');
+  const paddedFraction = fraction.slice(0, 2).padEnd(2, '0');
+  const minor = Number(whole) * MINOR_UNITS_PER_UNIT + Number(paddedFraction);
+
+  if (!Number.isSafeInteger(minor) || minor > MAX_AMOUNT_MINOR) {
+    return null;
+  }
+
+  if (directionMarker === 'debit') {
+    isNegative = true;
+  } else if (directionMarker === 'credit') {
+    isNegative = false;
+  }
+
+  return isNegative ? -minor : minor;
+}
+
+const PERIOD_DATE_TOKEN =
+  '(?:\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}|\\d{1,2}[\\s-][A-Za-z]{3,9}[\\s,-]+\\d{2,4}|[A-Za-z]{3,9}\\s+\\d{1,2},?\\s+\\d{2,4})';
+
+/** Extracts a statement period range from free text such as a header line. */
+export function extractStatementPeriod(text: string): {
+  periodStart: string | null;
+  periodEnd: string | null;
+} {
+  const patterns = [
+    new RegExp(
+      `(?:statement\\s+)?period\\s*(?:from|:|-|–|—|to)?\\s*(${PERIOD_DATE_TOKEN})\\s*(?:to|through|-|–|—)\\s*(${PERIOD_DATE_TOKEN})`,
+      'i',
+    ),
+    new RegExp(
+      `\\bfrom\\s+(${PERIOD_DATE_TOKEN})\\s+(?:to|through|-|–|—)\\s+(${PERIOD_DATE_TOKEN})`,
+      'i',
+    ),
+  ];
+
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (!match) {
+      continue;
+    }
+    const start = parseStatementDate(match[1]);
+    const end = parseStatementDate(match[2]);
+    if (!start || !end) {
+      continue;
+    }
+    return start.dateKey <= end.dateKey
+      ? { periodStart: start.dateKey, periodEnd: end.dateKey }
+      : { periodStart: end.dateKey, periodEnd: start.dateKey };
+  }
+
+  return { periodStart: null, periodEnd: null };
+}
+
 interface ColumnMap {
   date: number;
   description: number;
   amount: number;
   debit: number;
   credit: number;
+  balance: number;
   type: number;
   category: number;
   currency: number;
+}
+
+export interface StatementTableData {
+  rows: RawStatementRow[];
+  hints: StatementBalanceHints;
 }
 
 const DATE_HEADERS = [
@@ -297,6 +407,14 @@ const DESC_HEADERS = [
 const AMOUNT_HEADERS = ['amount', 'amt', 'value', 'total'];
 const DEBIT_HEADERS = ['debit', 'withdrawal', 'withdrawals', 'dr', 'spent', 'expense'];
 const CREDIT_HEADERS = ['credit', 'deposit', 'deposits', 'cr'];
+const BALANCE_HEADERS = [
+  'balance',
+  'running balance',
+  'closing balance',
+  'available balance',
+  'closing bal',
+  'running bal',
+];
 const TYPE_HEADERS = ['type', 'dr/cr', 'drcr', 'txn type', 'transaction type'];
 const CATEGORY_HEADERS = ['category', 'categories', 'tag', 'group'];
 const CURRENCY_HEADERS = ['currency', 'ccy', 'curr'];
@@ -321,6 +439,7 @@ function detectColumns(headerRow: (string | number | null | undefined)[]): Colum
     amount: -1,
     debit: -1,
     credit: -1,
+    balance: -1,
     type: -1,
     category: -1,
     currency: -1,
@@ -336,6 +455,8 @@ function detectColumns(headerRow: (string | number | null | undefined)[]): Colum
       map.debit = idx;
     } else if (map.credit === -1 && matchHeader(text, CREDIT_HEADERS)) {
       map.credit = idx;
+    } else if (map.balance === -1 && matchHeader(text, BALANCE_HEADERS)) {
+      map.balance = idx;
     } else if (map.amount === -1 && matchHeader(text, AMOUNT_HEADERS)) {
       map.amount = idx;
     } else if (map.category === -1 && matchHeader(text, CATEGORY_HEADERS)) {
@@ -359,13 +480,151 @@ function detectColumns(headerRow: (string | number | null | undefined)[]): Colum
   return map;
 }
 
+function parseAmountFromLabelCell(text: string): number | null {
+  const withoutDates = text.replace(new RegExp(PERIOD_DATE_TOKEN, 'gi'), ' ');
+  const matches = withoutDates.match(
+    /[-+]?\(?(?:₹|INR|RS\.?)?\s*\d[\d,]*(?:\.\d{1,2})?\)?(?:\s*(?:CR|DR))?/gi,
+  );
+  if (!matches || matches.length === 0) {
+    return null;
+  }
+  for (let i = matches.length - 1; i >= 0; i -= 1) {
+    const token = matches[i];
+    // Require an amount-like cue so an account number or label year is not
+    // mistaken for a balance.
+    if (!/[.,₹$€£]|(?:INR|RS|CR|DR)/i.test(token)) {
+      continue;
+    }
+    const parsed = parseBalanceMinor(token);
+    if (parsed != null) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+function findRowAmountCandidate(
+  row: readonly (string | number | null | undefined)[],
+  preferredIndexes: readonly number[],
+): number | null {
+  for (const index of preferredIndexes) {
+    if (index < 0 || index >= row.length) continue;
+    const value = parseBalanceMinor(row[index]);
+    if (value != null) {
+      return value;
+    }
+  }
+  for (const cell of row) {
+    if (cell == null) continue;
+    const text = String(cell).trim();
+    if (!text || parseStatementDate(text)) {
+      continue;
+    }
+    const value = parseBalanceMinor(cell);
+    if (value != null) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function isBalanceSummaryLabel(text: string): boolean {
+  return /^(?:opening|closing)\s+balance\b|^(?:brought|carried)\s+forward\b|^balance\s+[bc]\/?f\b/i.test(
+    text.trim(),
+  );
+}
+
+function extractHintsFromTable(
+  table: readonly (readonly (string | number | null | undefined)[])[],
+  columns: ColumnMap | null,
+): StatementBalanceHints {
+  const hints: StatementBalanceHints = {};
+  const allText = table
+    .map((row) =>
+      (row ?? [])
+        .map((cell) => String(cell ?? '').trim())
+        .filter(Boolean)
+        .join(' '),
+    )
+    .filter(Boolean)
+    .join('\n');
+
+  const period = extractStatementPeriod(allText);
+  if (period.periodStart) hints.periodStart = period.periodStart;
+  if (period.periodEnd) hints.periodEnd = period.periodEnd;
+
+  const preferredIndexes = columns
+    ? [columns.balance, columns.amount, columns.debit, columns.credit]
+    : [];
+
+  for (const row of table) {
+    if (!row || row.length === 0) continue;
+    const rowText = row
+      .map((cell) => String(cell ?? '').trim())
+      .filter(Boolean)
+      .join(' ');
+    const isOpening =
+      /\b(opening\s+balance|brought\s+forward|balance\s+b\/?f)\b/i.test(
+        rowText,
+      );
+    const isClosing =
+      /\b(closing\s+balance|carried\s+forward|balance\s+c\/?f)\b/i.test(
+        rowText,
+      );
+    if (!isOpening && !isClosing) {
+      continue;
+    }
+
+    // A dated transaction row is not a summary row unless its description is
+    // itself a balance label (some exports date the opening/closing row).
+    if (columns && columns.date !== -1) {
+      const dateCell = row[columns.date];
+      const descriptionCell =
+        columns.description !== -1
+          ? String(row[columns.description] ?? '')
+          : '';
+      if (
+        dateCell != null &&
+        String(dateCell).trim() !== '' &&
+        parseStatementDate(dateCell) &&
+        !isBalanceSummaryLabel(descriptionCell)
+      ) {
+        continue;
+      }
+    }
+
+    let amount = findRowAmountCandidate(row, preferredIndexes);
+    if (amount == null) {
+      for (const cell of row) {
+        if (cell == null) continue;
+        const parsed = parseAmountFromLabelCell(String(cell));
+        if (parsed != null) {
+          amount = parsed;
+          break;
+        }
+      }
+    }
+    if (amount == null) {
+      continue;
+    }
+
+    if (isOpening && !isClosing && hints.openingBalanceMinor == null) {
+      hints.openingBalanceMinor = amount;
+    } else if (isClosing && !isOpening && hints.closingBalanceMinor == null) {
+      hints.closingBalanceMinor = amount;
+    }
+  }
+
+  return hints;
+}
+
 /**
- * Converts a 2D table (from CSV or Excel) into `RawStatementRow[]` by
- * locating the header row within the first 15 rows.
+ * Converts a 2D table (from CSV or Excel) into `RawStatementRow[]` plus any
+ * statement-level balance/period hints found on summary rows.
  */
-export function extractRowsFromTable(
+export function extractTableData(
   table: (string | number | null | undefined)[][],
-): RawStatementRow[] {
+): StatementTableData {
   let headerIndex = -1;
   let columns: ColumnMap | null = null;
 
@@ -380,7 +639,7 @@ export function extractRowsFromTable(
   }
 
   if (headerIndex === -1 || !columns) {
-    return [];
+    return { hints: {}, rows: [] };
   }
 
   const rows: RawStatementRow[] = [];
@@ -410,6 +669,10 @@ export function extractRowsFromTable(
         columns.debit !== -1 ? (row[columns.debit] ?? undefined) : undefined,
       creditRaw:
         columns.credit !== -1 ? (row[columns.credit] ?? undefined) : undefined,
+      balanceRaw:
+        columns.balance !== -1
+          ? (row[columns.balance] ?? undefined)
+          : undefined,
       typeRaw:
         columns.type !== -1
           ? String(row[columns.type] ?? '').trim()
@@ -425,7 +688,14 @@ export function extractRowsFromTable(
     });
   }
 
-  return rows;
+  return { hints: extractHintsFromTable(table, columns), rows };
+}
+
+/** Backwards-compatible rows-only table extractor. */
+export function extractRowsFromTable(
+  table: (string | number | null | undefined)[][],
+): RawStatementRow[] {
+  return extractTableData(table).rows;
 }
 
 function resolveRowAmount(
@@ -540,11 +810,86 @@ function resolveRowAmount(
   };
 }
 
+interface ParsedBalanceRow {
+  occurredOn: string;
+  type: 'expense' | 'income';
+  amountMinor: number;
+  balanceMinor: number | null;
+}
+
+function signedDelta(row: Pick<ParsedBalanceRow, 'type' | 'amountMinor'>): number {
+  return row.type === 'income' ? row.amountMinor : -row.amountMinor;
+}
+
+/**
+ * Rolls a chronological sequence forward from its first running balance.
+ * Returns the implied opening balance only when every running balance
+ * reconciles exactly; otherwise null.
+ */
+function consistentOpening(rows: readonly ParsedBalanceRow[]): number | null {
+  if (rows.length === 0 || rows[0].balanceMinor == null) {
+    return null;
+  }
+  let running = rows[0].balanceMinor - signedDelta(rows[0]);
+  const opening = running;
+  for (const row of rows) {
+    running += signedDelta(row);
+    if (row.balanceMinor !== running) {
+      return null;
+    }
+  }
+  return opening;
+}
+
+function deriveBalancesFromRunning(
+  rows: readonly ParsedBalanceRow[],
+): { opening: number | null; closing: number | null } {
+  const withBalance = rows.filter(
+    (row): row is ParsedBalanceRow & { balanceMinor: number } =>
+      row.balanceMinor != null,
+  );
+  if (withBalance.length === 0) {
+    return { closing: null, opening: null };
+  }
+
+  const chronologicalByDate =
+    withBalance[0].occurredOn <= withBalance[withBalance.length - 1].occurredOn
+      ? withBalance
+      : [...withBalance].reverse();
+
+  const candidates = [
+    chronologicalByDate,
+    [...chronologicalByDate].reverse(),
+  ];
+  for (const candidate of candidates) {
+    const opening = consistentOpening(candidate);
+    if (opening != null) {
+      return {
+        closing: candidate[candidate.length - 1].balanceMinor,
+        opening,
+      };
+    }
+  }
+
+  // Balances do not fully reconcile (for example, a row was skipped). Fall
+  // back to the first/last row in chronological order as a best effort.
+  const sorted = [...withBalance].sort((a, b) =>
+    a.occurredOn.localeCompare(b.occurredOn),
+  );
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  return {
+    closing: last.balanceMinor,
+    opening: first.balanceMinor - signedDelta(first),
+  };
+}
+
 export function normalizeStatementRows(
   rows: readonly RawStatementRow[],
   format: StatementFormat,
   existingCategories: readonly Category[],
   defaultCurrency: CurrencyCode,
+  hints: StatementBalanceHints = {},
 ): ParsedStatement {
   // Detect whether a single Amount column mixes negative (debit) and positive (credit) values.
   let hasNegative = false;
@@ -562,10 +907,16 @@ export function normalizeStatementRows(
 
   const categorizer = new StatementCategorizer(existingCategories);
   const expenses: ExtractedExpense[] = [];
+  const parsedRows: ParsedBalanceRow[] = [];
   const monthSet = new Set<string>();
   let skippedRows = 0;
 
   rows.forEach((row, index) => {
+    if (isBalanceSummaryLabel(row.description)) {
+      skippedRows += 1;
+      return;
+    }
+
     const dateInfo = parseStatementDate(row.dateRaw);
     const amountInfo = resolveRowAmount(row, hasMixedSignedAmounts);
 
@@ -581,6 +932,12 @@ export function normalizeStatementRows(
 
     const resolution = categorizer.resolve(row.categoryRaw, row.description);
     monthSet.add(dateInfo.monthKey);
+    parsedRows.push({
+      occurredOn: dateInfo.dateKey,
+      type: amountInfo.type,
+      amountMinor: amountInfo.amountMinor,
+      balanceMinor: parseBalanceMinor(row.balanceRaw),
+    });
 
     expenses.push({
       tempId: `stmt_${index}_${dateInfo.dateKey}`,
@@ -603,11 +960,62 @@ export function normalizeStatementRows(
 
   const months = Array.from(monthSet).sort((a, b) => b.localeCompare(a));
 
+  const hintStart = hints.periodStart
+    ? (parseStatementDate(hints.periodStart)?.dateKey ?? null)
+    : null;
+  const hintEnd = hints.periodEnd
+    ? (parseStatementDate(hints.periodEnd)?.dateKey ?? null)
+    : null;
+  const sortedDates = parsedRows
+    .map((row) => row.occurredOn)
+    .sort((a, b) => a.localeCompare(b));
+  const earliestTxn = sortedDates[0] ?? null;
+  const latestTxn = sortedDates[sortedDates.length - 1] ?? null;
+  // Reject a period hint that conflicts with the transaction dates (for
+  // example an ambiguous month-first header date in a day-first statement).
+  let periodStart = hintStart ?? earliestTxn;
+  let periodEnd = hintEnd ?? latestTxn;
+  if (periodStart && earliestTxn && periodStart > earliestTxn) {
+    periodStart = earliestTxn;
+  }
+  if (periodEnd && latestTxn && periodEnd < latestTxn) {
+    periodEnd = latestTxn;
+  }
+  if (periodStart && periodEnd && periodStart > periodEnd) {
+    periodStart = earliestTxn;
+    periodEnd = latestTxn;
+  }
+
+  const running = deriveBalancesFromRunning(parsedRows);
+  const hintOpening =
+    typeof hints.openingBalanceMinor === 'number' &&
+    Number.isSafeInteger(hints.openingBalanceMinor)
+      ? hints.openingBalanceMinor
+      : null;
+  const hintClosing =
+    typeof hints.closingBalanceMinor === 'number' &&
+    Number.isSafeInteger(hints.closingBalanceMinor)
+      ? hints.closingBalanceMinor
+      : null;
+  const openingBalanceMinor = hintOpening ?? running.opening;
+  const closingBalanceMinor = hintClosing ?? running.closing;
+
+  const balances: StatementBalances | undefined =
+    openingBalanceMinor != null || closingBalanceMinor != null
+      ? {
+          periodStart,
+          periodEnd,
+          openingBalanceMinor,
+          closingBalanceMinor,
+        }
+      : undefined;
+
   return {
     format,
     expenses,
     newCategories: categorizer.getNewCategories(),
     months,
     skippedRows,
+    ...(balances ? { balances } : {}),
   };
 }

@@ -11,6 +11,40 @@ export interface RawStatementRow {
   typeRaw?: string;
   categoryRaw?: string;
   currencyRaw?: string;
+  /** Running/statement balance cell on this row, when the file has one. */
+  balanceRaw?: string | number;
+}
+
+/** Detected statement-level balance values and period, before normalization. */
+export interface StatementBalanceHints {
+  periodStart?: string | null;
+  periodEnd?: string | null;
+  openingBalanceMinor?: number | null;
+  closingBalanceMinor?: number | null;
+}
+
+/** Detected statement balances and covered period for an imported file. */
+export interface StatementBalances {
+  periodStart: string | null;
+  periodEnd: string | null;
+  /**
+   * Signed minor units in the statement's own sign convention (positive
+   * numbers as printed). Liability accounts are converted when anchors are
+   * derived for the account ledger.
+   */
+  openingBalanceMinor: number | null;
+  closingBalanceMinor: number | null;
+}
+
+/**
+ * A month-start balance implied by a statement. Applying it writes an optional
+ * correction anchor for the account so later months carry the corrected
+ * balance forward.
+ */
+export interface StatementBalanceAnchor {
+  month: string;
+  amountMinor: number;
+  kind: 'opening' | 'closing';
 }
 
 export interface NewCategorySpec {
@@ -65,6 +99,8 @@ export interface ParsedStatement {
   newCategories: NewCategorySpec[];
   months: string[];
   skippedRows: number;
+  /** Statement opening/closing balances and covered period when detected. */
+  balances?: StatementBalances;
   /** PDF-only extraction diagnostics; safe to show/copy (no transaction data). */
   pdfDiagnostics?: PdfParseDiagnostics;
 }

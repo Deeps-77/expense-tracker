@@ -686,6 +686,7 @@ export function buildRowsFromMapping(
       fragment.descParts.map((part) => part.trim()).filter(Boolean).join(' ') ||
       'PDF statement item';
     return {
+      balanceRaw: fragment.balanceText,
       creditRaw: classification === 'credit' ? txnText : undefined,
       dateRaw: fragment.dateRaw,
       debitRaw: classification === 'debit' ? txnText : undefined,

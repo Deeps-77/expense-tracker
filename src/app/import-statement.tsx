@@ -19,6 +19,7 @@ import {
 import { categoriesQuery } from '@/features/categories/repository';
 import { accountsQuery } from '@/features/accounts/repository';
 import { useCurrency } from '@/features/settings/useCurrency';
+import { deriveStatementBalanceAnchors } from '@/features/statements/balanceCorrections';
 import { ColumnMapper } from '@/features/statements/components/ColumnMapper';
 import {
   detectStatementFormat,
@@ -80,6 +81,7 @@ export default function ImportStatementScreen() {
   >({});
   const [showMapping, setShowMapping] = useState(false);
   const [applyingMapping, setApplyingMapping] = useState(false);
+  const [applyStatementBalances, setApplyStatementBalances] = useState(false);
 
   const selectedExpenses = useMemo(
     () => expenses.filter((item) => item.selected),
@@ -102,6 +104,7 @@ export default function ImportStatementScreen() {
       setPdfPreparation(null);
       setColumnMapping({});
       setShowMapping(false);
+      setApplyStatementBalances(false);
       setError(
         'Account changed. Choose the statement file again for this account.',
       );
@@ -142,6 +145,19 @@ export default function ImportStatementScreen() {
   );
 
   const pdfDiagnostics = parsed?.pdfDiagnostics ?? null;
+  const detectedBalances = parsed?.balances ?? null;
+  const balanceAnchors = useMemo(
+    () =>
+      deriveStatementBalanceAnchors(detectedBalances, {
+        isLiability: activeAccount?.isLiability ?? false,
+      }),
+    [detectedBalances, activeAccount?.isLiability],
+  );
+  const showBalanceOption =
+    parsed != null &&
+    expenses.length > 0 &&
+    detectedBalances != null &&
+    balanceAnchors.length > 0;
 
   const mappingPreviewRows = useMemo(() => {
     if (!pdfPreparation || !showMapping) return [];
@@ -156,6 +172,7 @@ export default function ImportStatementScreen() {
     if (!pdfPreparation) return;
     const fallback = pdfPreparation.fallbackStatement;
     setExtractionSource('template');
+    setApplyStatementBalances(false);
     setParsed(fallback);
     setExpenses(fallback.expenses);
     setError(
@@ -172,6 +189,7 @@ export default function ImportStatementScreen() {
     if (!pdfPreparation?.aiStatement) return;
     setExtractionSource('ai');
     setShowMapping(false);
+    setApplyStatementBalances(false);
     setParsed(pdfPreparation.aiStatement);
     setExpenses(pdfPreparation.aiStatement.expenses);
     setError(null);
@@ -221,6 +239,7 @@ export default function ImportStatementScreen() {
         parsed?.pdfDiagnostics,
       );
       setExtractionSource('template');
+      setApplyStatementBalances(false);
       setParsed(statement);
       setExpenses(statement.expenses);
       setShowMapping(false);
@@ -268,6 +287,7 @@ export default function ImportStatementScreen() {
         setParsed(null);
         setPdfPreparation(null);
         setShowMapping(false);
+        setApplyStatementBalances(false);
         setExpenses([]);
         setError(
           'Unsupported file format. Choose a PDF, Excel (.xlsx/.xls), or CSV file.',
@@ -277,6 +297,7 @@ export default function ImportStatementScreen() {
 
       setLoading(true);
       setFileName(asset.name);
+      setApplyStatementBalances(false);
 
       const content = await readPickedAsset(asset, format);
       let statement;
@@ -411,8 +432,13 @@ export default function ImportStatementScreen() {
           rowCount: expenses.length,
           parserSkippedRows: parsed.skippedRows,
           diagnostics: parsed.pdfDiagnostics,
+          balanceAnchors: applyStatementBalances ? balanceAnchors : undefined,
         },
       );
+      const balancePart =
+        result.appliedBalanceCount > 0
+          ? ` Statement ${result.appliedBalanceCount === 1 ? 'balance was' : 'balances were'} updated for the selected month-start${result.appliedBalanceCount === 1 ? '' : 's'}.`
+          : '';
       const catPart =
         result.createdCategoriesCount > 0
           ? ` and created ${result.createdCategoriesCount} ${
@@ -437,7 +463,7 @@ export default function ImportStatementScreen() {
         result.importedCount > 0 ? 'Statement imported' : 'No new entries',
         `Added ${result.importedCount} ${
           result.importedCount === 1 ? 'entry' : 'entries'
-        }${countPart} to ${activeAccount.name}${catPart}.${duplicatePart}`,
+        }${countPart} to ${activeAccount.name}${catPart}.${duplicatePart}${balancePart}`,
         [
           { text: 'Done', onPress: () => router.back() },
           {
@@ -720,6 +746,71 @@ export default function ImportStatementScreen() {
                     )}
                   </View>
                 ) : null}
+              </View>
+            ) : null}
+
+            {showBalanceOption && detectedBalances ? (
+              <View style={styles.balanceCard}>
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: applyStatementBalances }}
+                  onPress={() => setApplyStatementBalances((prev) => !prev)}
+                  style={styles.balanceToggleRow}>
+                  <Ionicons
+                    name={applyStatementBalances ? 'checkbox' : 'square-outline'}
+                    size={22}
+                    color={
+                      applyStatementBalances ? colors.primary : colors.textMuted
+                    }
+                  />
+                  <View style={styles.balanceToggleBody}>
+                    <Text style={styles.balanceTitle}>
+                      Apply statement balances
+                    </Text>
+                    <Text style={styles.fallbackHint}>
+                      Optional. Start {activeAccount?.name ?? 'the account'}{' '}
+                      from the balance(s) printed on this statement instead of
+                      carrying forward the current balances. Useful when
+                      importing a previous month’s statement.
+                    </Text>
+                  </View>
+                </Pressable>
+
+                {detectedBalances.periodStart || detectedBalances.periodEnd ? (
+                  <Text style={styles.balanceMeta}>
+                    {`Statement period: ${
+                      detectedBalances.periodStart
+                        ? formatDayLabel(detectedBalances.periodStart)
+                        : '…'
+                    } – ${
+                      detectedBalances.periodEnd
+                        ? formatDayLabel(detectedBalances.periodEnd)
+                        : '…'
+                    }`}
+                  </Text>
+                ) : null}
+
+                {balanceAnchors.map((anchor) => (
+                  <View
+                    key={`${anchor.kind}-${anchor.month}`}
+                    style={styles.balanceRow}>
+                    <Text style={styles.balanceRowLabel}>
+                      {`${formatMonthLabel(anchor.month)} starting balance`}
+                    </Text>
+                    <Text style={styles.balanceRowAmount}>
+                      {formatMoneyMinor(
+                        anchor.amountMinor,
+                        activeAccount?.currency ?? importCurrency,
+                      )}
+                    </Text>
+                  </View>
+                ))}
+
+                <Text style={styles.fallbackHint}>
+                  {applyStatementBalances
+                    ? 'These month-start balances will be saved when entries are imported. You can remove them later from the account.'
+                    : 'Current account balances will not be changed.'}
+                </Text>
               </View>
             ) : null}
           </View>
@@ -1165,6 +1256,54 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.primary,
     marginTop: spacing.xs,
+  },
+  balanceCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  balanceToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
+  balanceToggleBody: {
+    flex: 1,
+    gap: spacing.xs,
+  },
+  balanceTitle: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  balanceMeta: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
+  },
+  balanceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radius.md,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
+  balanceRowLabel: {
+    flex: 1,
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  balanceRowAmount: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
   },
   diagnosticsCard: {
     backgroundColor: colors.surface,

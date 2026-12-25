@@ -41,7 +41,6 @@ export interface AccountFormValues {
   openingBalanceMinor: number;
   openingBalanceDate: string | null;
   openingMonth: string;
-  openingAmountEntered: boolean;
   creditLimitMinor: number | null;
 }
 
@@ -78,6 +77,17 @@ export function AccountForm({
     [initial?.id],
   );
   const savedOpeningBalances = initial ? (savedOpeningData ?? []) : [];
+  // The account's opening month is stored on the account itself. Legacy
+  // versions also wrote an identical anchor row for it, which is not a
+  // statement correction and should not be shown as one.
+  const correctionBalances = savedOpeningBalances.filter(
+    (row) =>
+      !(
+        initial?.openingBalanceDate &&
+        row.month === initial.openingBalanceDate.slice(0, 7) &&
+        row.amountMinor === initial.openingBalanceMinor
+      ),
+  );
 
   const [openingAmount, setOpeningAmount] = useState(() =>
     initial ? formatAmountInput(Math.abs(initial.openingBalanceMinor)) : '',
@@ -85,10 +95,6 @@ export function AccountForm({
 
   const switchOpeningMonth = (nextMonth: string) => {
     setOpeningMonth(nextMonth);
-    const match = savedOpeningBalances.find((row) => row.month === nextMonth);
-    setOpeningAmount(
-      match ? formatAmountInput(Math.abs(match.amountMinor)) : '',
-    );
     if (error) setError(null);
   };
   const [creditLimit, setCreditLimit] = useState(() =>
@@ -145,7 +151,6 @@ export function AccountForm({
         openingBalanceMinor,
         openingBalanceDate: `${openingMonth}-01`,
         openingMonth,
-        openingAmountEntered: openingAmount.trim().length > 0,
         creditLimitMinor,
       });
     } catch (reason: unknown) {
@@ -265,9 +270,29 @@ export function AccountForm({
 
         <Text style={styles.sectionLabel}>
           {isLiability
-            ? `Amount owed for ${formatMonthLabel(openingMonth)} (${currency})`
-            : `Opening balance for ${formatMonthLabel(openingMonth)} (${currency})`}
+            ? `Starting amount owed (${currency})`
+            : `Opening balance (${currency})`}
         </Text>
+        <Text style={styles.hint}>
+          Enter this once when you first add entries to the account. Later
+          months carry forward automatically.
+        </Text>
+        <TextInput
+          value={openingAmount}
+          onChangeText={(value) => {
+            setOpeningAmount(value);
+            if (error) setError(null);
+          }}
+          placeholder="0.00"
+          placeholderTextColor={colors.border}
+          keyboardType="decimal-pad"
+          maxLength={14}
+          style={[styles.amountInput, styles.openingAmountInput]}
+          accessibilityLabel={
+            isLiability ? 'Starting amount owed' : 'Opening balance'
+          }
+        />
+        <Text style={styles.asOfLabel}>Balance as of</Text>
         <View style={styles.monthBar}>
           <Pressable
             accessibilityRole="button"
@@ -285,50 +310,33 @@ export function AccountForm({
             <Ionicons name="chevron-forward" size={18} color={colors.text} />
           </Pressable>
         </View>
-        <TextInput
-          value={openingAmount}
-          onChangeText={(value) => {
-            setOpeningAmount(value);
-            if (error) setError(null);
-          }}
-          placeholder="0.00"
-          placeholderTextColor={colors.border}
-          keyboardType="decimal-pad"
-          maxLength={14}
-          style={styles.amountInput}
-          accessibilityLabel={
-            isLiability ? 'Amount owed' : 'Opening balance'
-          }
-        />
 
-        {savedOpeningBalances.length > 0 ? (
+        {correctionBalances.length > 0 ? (
           <View style={styles.savedOpeningList}>
-            {savedOpeningBalances.map((row) => (
+            <Text style={styles.savedOpeningTitle}>Balance corrections</Text>
+            <Text style={styles.hint}>
+              Optional balance points from imported statements. Remove one to
+              let the previous month’s balance carry forward instead.
+            </Text>
+            {correctionBalances.map((row) => (
               <View key={row.id} style={styles.savedOpeningRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => switchOpeningMonth(row.month)}
-                  style={styles.savedOpeningInfo}>
+                <View style={styles.savedOpeningInfo}>
                   <Text style={styles.savedOpeningMonth}>
                     {formatMonthLabel(row.month)}
                   </Text>
                   <Text style={styles.savedOpeningAmount}>
                     {formatAmountInput(Math.abs(row.amountMinor))} {currency}
                   </Text>
-                </Pressable>
+                </View>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Remove ${formatMonthLabel(row.month)} opening balance`}
+                  accessibilityLabel={`Remove ${formatMonthLabel(row.month)} balance correction`}
                   onPress={() => {
                     if (!initial) return;
                     void softDeleteAccountOpeningBalanceForMonth(
                       initial.id,
                       row.month,
-                    ).then(() => {
-                      if (row.month === openingMonth) {
-                        setOpeningAmount('');
-                      }
-                    });
+                    );
                   }}
                   hitSlop={8}>
                   <Ionicons
@@ -501,6 +509,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     fontSize: typography.body,
     color: colors.text,
+  },
+  openingAmountInput: {
+    marginTop: spacing.sm,
+  },
+  asOfLabel: {
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.textMuted,
+  },
+  savedOpeningTitle: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
   },
   monthBar: {
     flexDirection: 'row',

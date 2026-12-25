@@ -3,15 +3,21 @@ import { randomUUID } from 'expo-crypto';
 
 import { db } from '@/db/client';
 import {
+  accountOpeningBalances,
   accounts,
   categories,
   statementImports,
   transactions,
 } from '@/db/schema';
+import {
+  parseAppliedBalanceCorrections,
+  type AppliedBalanceCorrection,
+} from '@/features/statements/balanceCorrections';
 import type {
   ExtractedExpense,
   NewCategorySpec,
   ParsedStatement,
+  StatementBalanceAnchor,
 } from '@/features/statements/types';
 import { transactionFingerprint } from '@/features/statements/fingerprint';
 
@@ -26,6 +32,11 @@ export interface ImportStatementOptions {
   /** Rows the parser skipped as invalid. */
   parserSkippedRows?: number;
   diagnostics?: ParsedStatement['pdfDiagnostics'];
+  /**
+   * Optional statement-derived balance anchors to apply alongside the import.
+   * Only written when at least one new entry is imported.
+   */
+  balanceAnchors?: readonly StatementBalanceAnchor[];
 }
 
 export interface ImportStatementResult {
@@ -36,6 +47,8 @@ export interface ImportStatementResult {
   /** Selected rows already present in this account. */
   duplicateCount: number;
   importId: string;
+  /** Statement balance anchors written by this import. */
+  appliedBalanceCount: number;
 }
 
 /**
@@ -65,6 +78,7 @@ export async function importStatementExpenses(
 
   if (selected.length === 0) {
     return {
+      appliedBalanceCount: 0,
       importedCount: 0,
       expenseCount: 0,
       incomeCount: 0,
@@ -134,6 +148,77 @@ export async function importStatementExpenses(
     const now = Date.now();
     const importId = randomUUID();
 
+    // Corrections are opt-in, and only applied when this import actually adds
+    // entries; re-importing only duplicates must not rewrite balances.
+    const anchorsToApply =
+      toInsert.length > 0 ? (options.balanceAnchors ?? []) : [];
+    const appliedCorrections: AppliedBalanceCorrection[] = [];
+
+    if (anchorsToApply.length > 0) {
+      const existingAnchors = await tx
+        .select({
+          month: accountOpeningBalances.month,
+          amountMinor: accountOpeningBalances.amountMinor,
+          deletedAt: accountOpeningBalances.deletedAt,
+        })
+        .from(accountOpeningBalances)
+        .where(
+          and(
+            eq(accountOpeningBalances.accountId, options.accountId),
+            inArray(
+              accountOpeningBalances.month,
+              anchorsToApply.map((anchor) => anchor.month),
+            ),
+          ),
+        );
+      const existingByMonth = new Map(
+        existingAnchors.map((row) => [row.month, row]),
+      );
+
+      for (const anchor of anchorsToApply) {
+        const existing = existingByMonth.get(anchor.month);
+        appliedCorrections.push({
+          month: anchor.month,
+          appliedAmountMinor: anchor.amountMinor,
+          hadExisting: existing != null,
+          previousAmountMinor: existing?.amountMinor ?? null,
+          previousDeletedAt: existing?.deletedAt ?? null,
+        });
+
+        await tx
+          .insert(accountOpeningBalances)
+          .values({
+            id: `aob_${options.accountId}_${anchor.month}`,
+            accountId: options.accountId,
+            month: anchor.month,
+            amountMinor: anchor.amountMinor,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: [
+              accountOpeningBalances.accountId,
+              accountOpeningBalances.month,
+            ],
+            set: {
+              amountMinor: anchor.amountMinor,
+              deletedAt: null,
+              updatedAt: now,
+            },
+          });
+      }
+    }
+
+    const diagnosticsPayload =
+      options.diagnostics || appliedCorrections.length > 0
+        ? JSON.stringify({
+            ...(options.diagnostics ?? {}),
+            ...(appliedCorrections.length > 0
+              ? { balanceCorrections: appliedCorrections }
+              : {}),
+          })
+        : null;
+
     await tx.insert(statementImports).values({
       id: importId,
       accountId: options.accountId,
@@ -144,9 +229,7 @@ export async function importStatementExpenses(
       rowCount: options.rowCount,
       importedCount: toInsert.length,
       skippedCount: duplicateCount + (options.parserSkippedRows ?? 0),
-      diagnostics: options.diagnostics
-        ? JSON.stringify(options.diagnostics)
-        : null,
+      diagnostics: diagnosticsPayload,
       createdAt: now,
       updatedAt: now,
     });
@@ -203,6 +286,7 @@ export async function importStatementExpenses(
     }
 
     return {
+      appliedBalanceCount: appliedCorrections.length,
       importedCount: toInsert.length,
       expenseCount: toInsert.filter(({ item }) => item.type === 'expense').length,
       incomeCount: toInsert.filter(({ item }) => item.type === 'income').length,
@@ -228,6 +312,7 @@ export function statementImportsQuery(limit = 50) {
       rowCount: statementImports.rowCount,
       importedCount: statementImports.importedCount,
       skippedCount: statementImports.skippedCount,
+      diagnostics: statementImports.diagnostics,
       createdAt: statementImports.createdAt,
     })
     .from(statementImports)
@@ -253,7 +338,11 @@ export async function undoStatementImport(
 ): Promise<number> {
   return db.transaction(async (tx) => {
     const [row] = await tx
-      .select({ id: statementImports.id, accountId: statementImports.accountId })
+      .select({
+        id: statementImports.id,
+        accountId: statementImports.accountId,
+        diagnostics: statementImports.diagnostics,
+      })
       .from(statementImports)
       .where(
         and(
@@ -278,6 +367,66 @@ export async function undoStatementImport(
       );
     const entryCount = usage?.entryCount ?? 0;
     const now = Date.now();
+
+    const corrections = parseAppliedBalanceCorrections(row.diagnostics);
+    if (corrections.length > 0) {
+      const currentAnchors = await tx
+        .select({
+          month: accountOpeningBalances.month,
+          amountMinor: accountOpeningBalances.amountMinor,
+          deletedAt: accountOpeningBalances.deletedAt,
+        })
+        .from(accountOpeningBalances)
+        .where(
+          and(
+            eq(accountOpeningBalances.accountId, row.accountId),
+            inArray(
+              accountOpeningBalances.month,
+              corrections.map((correction) => correction.month),
+            ),
+          ),
+        );
+      const currentByMonth = new Map(
+        currentAnchors.map((anchor) => [anchor.month, anchor]),
+      );
+
+      for (const correction of corrections) {
+        const current = currentByMonth.get(correction.month);
+        // Leave anything the user edited or replaced after the import alone.
+        if (
+          !current ||
+          current.deletedAt != null ||
+          current.amountMinor !== correction.appliedAmountMinor
+        ) {
+          continue;
+        }
+        if (correction.hadExisting) {
+          await tx
+            .update(accountOpeningBalances)
+            .set({
+              amountMinor:
+                correction.previousAmountMinor ?? correction.appliedAmountMinor,
+              deletedAt: correction.previousDeletedAt,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(accountOpeningBalances.accountId, row.accountId),
+                eq(accountOpeningBalances.month, correction.month),
+              ),
+            );
+        } else {
+          await tx
+            .delete(accountOpeningBalances)
+            .where(
+              and(
+                eq(accountOpeningBalances.accountId, row.accountId),
+                eq(accountOpeningBalances.month, correction.month),
+              ),
+            );
+        }
+      }
+    }
 
     if (entryCount > 0) {
       await tx

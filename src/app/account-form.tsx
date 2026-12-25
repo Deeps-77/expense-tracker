@@ -18,9 +18,7 @@ import {
 import {
   addAccount,
   setAccountArchived,
-  setAccountOpeningBalanceForMonth,
   softDeleteAccount,
-  softDeleteAccountOpeningBalanceForMonth,
   updateAccount,
 } from '@/features/accounts/repository';
 import { useCurrency } from '@/features/settings/useCurrency';
@@ -49,18 +47,6 @@ export default function AccountFormScreen() {
   const handleSubmit = async (values: AccountFormValues) => {
     if (accountId) {
       await updateAccount(accountId, values);
-      if (values.openingAmountEntered) {
-        await setAccountOpeningBalanceForMonth(
-          accountId,
-          values.openingMonth,
-          values.openingBalanceMinor,
-        );
-      } else {
-        await softDeleteAccountOpeningBalanceForMonth(
-          accountId,
-          values.openingMonth,
-        );
-      }
     } else {
       await addAccount(values);
     }

@@ -1,5 +1,7 @@
-import { extractRowsFromTable } from '@/features/statements/normalizer';
-import type { RawStatementRow } from '@/features/statements/types';
+import {
+  extractTableData,
+  type StatementTableData,
+} from '@/features/statements/normalizer';
 
 function detectDelimiter(firstLine: string): string {
   const candidates = [',', ';', '\t'] as const;
@@ -93,6 +95,6 @@ export function parseCsvToTable(rawText: string): string[][] {
   return rows;
 }
 
-export function parseCsvStatement(rawText: string): RawStatementRow[] {
-  return extractRowsFromTable(parseCsvToTable(rawText));
+export function parseCsvStatement(rawText: string): StatementTableData {
+  return extractTableData(parseCsvToTable(rawText));
 }
