@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Lint, Typecheck & Test
+  quality:
+    name: Lint, Typecheck, Schema & Config
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -42,5 +42,62 @@ jobs:
       - name: Run TypeScript typecheck
         run: npm run typecheck
 
-      - name: Run Jest tests
-        run: npm test -- --ci
+      - name: Validate Drizzle schema & migrations
+        run: npx drizzle-kit check
+
+      - name: Validate Expo config & plugins
+        run: npx expo config --type public --json > /dev/null
+
+      - name: Check Expo dependency health
+        run: npx --yes expo-doctor
+
+  test:
+    name: Unit & Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      EXPO_NO_TELEMETRY: '1'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Jest tests with coverage
+        run: npm test -- --ci --coverage
+
+  bundle:
+    name: Android & Web Production Bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      EXPO_NO_TELEMETRY: '1'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Export Android Metro bundle
+        run: npx expo export --platform android --output-dir .expo-ci-export-android
+
+      - name: Export Web Metro bundle
+        run: npx expo export --platform web --output-dir .expo-ci-export-web
