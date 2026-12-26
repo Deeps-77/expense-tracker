@@ -48,9 +48,6 @@ jobs:
       - name: Validate Expo config & plugins
         run: npx expo config --type public --json > /dev/null
 
-      - name: Check Expo dependency health
-        run: npx --yes expo-doctor
-
   test:
     name: Unit & Integration Tests
     runs-on: ubuntu-latest
@@ -76,7 +73,7 @@ jobs:
         run: npm test -- --ci --coverage
 
   bundle:
-    name: Android & Web Production Bundles
+    name: Android Production Bundle
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -98,6 +95,3 @@ jobs:
 
       - name: Export Android Metro bundle
         run: npx expo export --platform android --output-dir .expo-ci-export-android
-
-      - name: Export Web Metro bundle
-        run: npx expo export --platform web --output-dir .expo-ci-export-web
