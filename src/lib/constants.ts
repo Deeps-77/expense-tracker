@@ -14,7 +14,7 @@ export type CurrencyCode = (typeof CURRENCY_OPTIONS)[number]['code'];
  * Fallback until the user picks a currency in Settings. The choice is stored
  * in the `settings` table; transactions keep the currency they were saved in.
  */
-export const DEFAULT_CURRENCY: CurrencyCode = 'USD';
+export const DEFAULT_CURRENCY: CurrencyCode = 'INR';
 
 export function isCurrencyCode(
   value: string | null | undefined,

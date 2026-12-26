@@ -21,7 +21,8 @@ describe('currency options', () => {
     expect(isCurrencyCode(undefined)).toBe(false);
   });
 
-  it('has a supported default currency', () => {
+  it('defaults to the Indian rupee', () => {
     expect(isCurrencyCode(DEFAULT_CURRENCY)).toBe(true);
+    expect(DEFAULT_CURRENCY).toBe('INR');
   });
 });
