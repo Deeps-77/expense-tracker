@@ -106,6 +106,16 @@ export default function RootLayout() {
           }}
         />
         <Stack.Screen
+          name="account/[id]"
+          options={{
+            headerShown: true,
+            title: 'Account',
+            headerTintColor: colors.text,
+            headerStyle: { backgroundColor: colors.surface },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
           name="account-form"
           options={{
             presentation: 'modal',

@@ -37,10 +37,10 @@ function AccountRow({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${account.name}. Tap to edit.`}
+      accessibilityLabel={`${account.name}. Open account details.`}
       onPress={() =>
         router.push({
-          pathname: '/account-form',
+          pathname: '/account/[id]',
           params: { id: account.id },
         })
       }
@@ -136,9 +136,10 @@ export default function AccountsScreen() {
                 <Pressable
                   key={card.accountId}
                   accessibilityRole="button"
+                  accessibilityLabel={`${card.name}. Open account details.`}
                   onPress={() =>
                     router.push({
-                      pathname: '/account-form',
+                      pathname: '/account/[id]',
                       params: { id: card.accountId },
                     })
                   }

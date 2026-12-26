@@ -11,9 +11,16 @@ import {
 } from '@/features/transactions/TransactionForm';
 
 export default function AddTransactionScreen() {
-  const { type } = useLocalSearchParams<{ type?: string }>();
+  const { type, accountId } = useLocalSearchParams<{
+    type?: string;
+    accountId?: string;
+  }>();
   const initialType: FormTransactionType =
     type === 'transfer' ? 'transfer' : type === 'income' ? 'income' : 'expense';
+  const initialAccountId =
+    typeof accountId === 'string' && accountId.length > 0
+      ? accountId
+      : undefined;
 
   const handleSubmit = async (values: TransactionFormValues) => {
     if (values.type === 'transfer') {
@@ -54,6 +61,7 @@ export default function AddTransactionScreen() {
       />
       <TransactionForm
         initialType={initialType}
+        initialAccountId={initialAccountId}
         submitLabel={
           initialType === 'transfer' ? 'Save transfer' : 'Save entry'
         }

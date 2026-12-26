@@ -273,9 +273,10 @@ export default function HomeScreen() {
                   <Pressable
                     key={account.id}
                     accessibilityRole="button"
+                    accessibilityLabel={`${account.name}. Open account details.`}
                     onPress={() =>
                       router.push({
-                        pathname: '/account-form',
+                        pathname: '/account/[id]',
                         params: { id: account.id },
                       })
                     }

@@ -10,6 +10,7 @@ import {
   transactions,
 } from '@/db/schema';
 import {
+  isAppliedCorrectionUnchanged,
   parseAppliedBalanceCorrections,
   type AppliedBalanceCorrection,
 } from '@/features/statements/balanceCorrections';
@@ -342,6 +343,7 @@ export async function undoStatementImport(
         id: statementImports.id,
         accountId: statementImports.accountId,
         diagnostics: statementImports.diagnostics,
+        createdAt: statementImports.createdAt,
       })
       .from(statementImports)
       .where(
@@ -375,6 +377,7 @@ export async function undoStatementImport(
           month: accountOpeningBalances.month,
           amountMinor: accountOpeningBalances.amountMinor,
           deletedAt: accountOpeningBalances.deletedAt,
+          updatedAt: accountOpeningBalances.updatedAt,
         })
         .from(accountOpeningBalances)
         .where(
@@ -392,11 +395,10 @@ export async function undoStatementImport(
 
       for (const correction of corrections) {
         const current = currentByMonth.get(correction.month);
-        // Leave anything the user edited or replaced after the import alone.
+        // Leave anything the user edited or replaced after the import alone,
+        // including a manual correction with the same anchor amount.
         if (
-          !current ||
-          current.deletedAt != null ||
-          current.amountMinor !== correction.appliedAmountMinor
+          !isAppliedCorrectionUnchanged(correction, current, row.createdAt)
         ) {
           continue;
         }

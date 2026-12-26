@@ -1,8 +1,11 @@
 import {
+  accountBalanceTrend,
+  accountMonthActivity,
   accountMonthlySummaries,
   netWorthByCurrency,
   netWorthForCurrency,
   netWorthTrend,
+  planAccountBalanceCorrection,
 } from '@/features/accounts/balances';
 
 describe('netWorthByCurrency', () => {
@@ -496,5 +499,325 @@ describe('netWorthTrend with correction anchors', () => {
     expect(points.map((point) => point.netMinor)).toEqual([
       100_000, 110_000, 110_000, 495_000,
     ]);
+  });
+});
+
+describe('accountMonthActivity', () => {
+  const mainAccount = {
+    id: 'acc_a',
+    currency: 'INR',
+    openingBalanceMinor: 100_000,
+  };
+  const savingsAccount = {
+    id: 'acc_b',
+    currency: 'INR',
+    openingBalanceMinor: 20_000,
+  };
+  const txs = [
+    {
+      accountId: 'acc_a',
+      transferAccountId: null,
+      type: 'expense',
+      amountMinor: 7_000,
+      occurredOn: '2026-11-30',
+    },
+    {
+      accountId: 'acc_a',
+      transferAccountId: null,
+      type: 'income',
+      amountMinor: 50_000,
+      occurredOn: '2026-12-02',
+    },
+    {
+      accountId: 'acc_a',
+      transferAccountId: null,
+      type: 'expense',
+      amountMinor: 10_000,
+      occurredOn: '2026-12-03',
+    },
+    {
+      accountId: 'acc_a',
+      transferAccountId: 'acc_b',
+      type: 'transfer',
+      amountMinor: 30_000,
+      occurredOn: '2026-12-04',
+    },
+    {
+      accountId: 'acc_a',
+      transferAccountId: null,
+      type: 'investment',
+      amountMinor: 5_000,
+      occurredOn: '2026-12-05',
+    },
+    {
+      accountId: 'acc_a',
+      transferAccountId: null,
+      type: 'adjustment',
+      amountMinor: 2_000,
+      occurredOn: '2026-12-06',
+    },
+  ];
+
+  it('breaks down signed monthly activity and reconciles start + activity = end', () => {
+    const activity = accountMonthActivity(mainAccount, txs, '2026-12');
+
+    expect(activity).toEqual({
+      accountId: 'acc_a',
+      monthKey: '2026-12',
+      startingBalanceMinor: 93_000,
+      incomeMinor: 50_000,
+      expenseMinor: -10_000,
+      transfersInMinor: 0,
+      transfersOutMinor: -30_000,
+      investmentsMinor: -5_000,
+      adjustmentsMinor: 2_000,
+      netActivityMinor: 7_000,
+      endingBalanceMinor: 100_000,
+    });
+    expect(
+      activity.startingBalanceMinor + activity.netActivityMinor,
+    ).toBe(activity.endingBalanceMinor);
+  });
+
+  it('shows the incoming leg of a transfer on the destination account', () => {
+    const activity = accountMonthActivity(savingsAccount, txs, '2026-12');
+
+    expect(activity).toMatchObject({
+      startingBalanceMinor: 20_000,
+      transfersInMinor: 30_000,
+      transfersOutMinor: 0,
+      netActivityMinor: 30_000,
+      endingBalanceMinor: 50_000,
+    });
+  });
+
+  it('uses month anchors and opening dates for the starting basis', () => {
+    const anchored = accountMonthActivity(
+      mainAccount,
+      [
+        {
+          accountId: 'acc_a',
+          transferAccountId: null,
+          type: 'expense',
+          amountMinor: 99_000,
+          occurredOn: '2026-11-30',
+        },
+        {
+          accountId: 'acc_a',
+          transferAccountId: null,
+          type: 'income',
+          amountMinor: 7_000,
+          occurredOn: '2026-12-09',
+        },
+      ],
+      '2026-12',
+      [{ accountId: 'acc_a', month: '2026-12', amountMinor: 200_000 }],
+    );
+    expect(anchored).toMatchObject({
+      startingBalanceMinor: 200_000,
+      incomeMinor: 7_000,
+      endingBalanceMinor: 207_000,
+    });
+
+    const dated = accountMonthActivity(
+      { ...mainAccount, openingBalanceMinor: 100_000, openingBalanceDate: '2026-12-15' },
+      [
+        {
+          accountId: 'acc_a',
+          transferAccountId: null,
+          type: 'expense',
+          amountMinor: 10_000,
+          occurredOn: '2026-12-10',
+        },
+        {
+          accountId: 'acc_a',
+          transferAccountId: null,
+          type: 'expense',
+          amountMinor: 20_000,
+          occurredOn: '2026-12-20',
+        },
+      ],
+      '2026-12',
+    );
+    expect(dated).toMatchObject({
+      startingBalanceMinor: 100_000,
+      expenseMinor: -20_000,
+      endingBalanceMinor: 80_000,
+    });
+  });
+});
+
+describe('accountBalanceTrend', () => {
+  it('returns month-end balances for one account across anchors and carry-forward', () => {
+    const account = {
+      id: 'acc_a',
+      currency: 'INR',
+      openingBalanceMinor: 100_000,
+      openingBalanceDate: '2026-11-01',
+    };
+    const txs = [
+      {
+        accountId: 'acc_a',
+        transferAccountId: null,
+        type: 'expense',
+        amountMinor: 5_000,
+        occurredOn: '2026-11-08',
+      },
+      {
+        accountId: 'acc_a',
+        transferAccountId: null,
+        type: 'income',
+        amountMinor: 7_000,
+        occurredOn: '2026-12-09',
+      },
+    ];
+    const points = accountBalanceTrend(
+      account,
+      txs,
+      ['2026-10', '2026-11', '2026-12', '2027-01'],
+      [{ accountId: 'acc_a', month: '2026-12', amountMinor: 200_000 }],
+    );
+
+    expect(points).toEqual([
+      { monthKey: '2026-10', balanceMinor: 0 },
+      { monthKey: '2026-11', balanceMinor: 95_000 },
+      { monthKey: '2026-12', balanceMinor: 207_000 },
+      { monthKey: '2027-01', balanceMinor: 207_000 },
+    ]);
+  });
+});
+
+describe('planAccountBalanceCorrection', () => {
+  const account = {
+    id: 'acc_a',
+    name: 'A',
+    icon: '??',
+    currency: 'INR',
+    isLiability: false,
+    archived: false,
+    openingBalanceMinor: 100_000,
+  };
+  const txs = [
+    {
+      accountId: 'acc_a',
+      transferAccountId: null,
+      type: 'income',
+      amountMinor: 50_000,
+      occurredOn: '2026-11-05',
+    },
+    {
+      accountId: 'acc_a',
+      transferAccountId: null,
+      type: 'income',
+      amountMinor: 20_000,
+      occurredOn: '2026-12-02',
+    },
+    {
+      accountId: 'acc_a',
+      transferAccountId: null,
+      type: 'expense',
+      amountMinor: 5_000,
+      occurredOn: '2026-12-03',
+    },
+  ];
+  const anchors = [{ accountId: 'acc_a', month: '2026-11', amountMinor: 300_000 }];
+
+  it('derives the current-month anchor that hits the target without touching earlier months', () => {
+    const plan = planAccountBalanceCorrection(
+      account,
+      txs,
+      '2026-12',
+      400_000,
+      anchors,
+    );
+
+    expect(plan).toEqual({
+      accountId: 'acc_a',
+      monthKey: '2026-12',
+      currency: 'INR',
+      currentBalanceMinor: 365_000,
+      targetBalanceMinor: 400_000,
+      adjustmentMinor: 35_000,
+      anchorAmountMinor: 385_000,
+    });
+
+    const decAfter = accountMonthlySummaries(
+      [account],
+      txs,
+      '2026-12',
+      [...anchors, { accountId: 'acc_a', month: '2026-12', amountMinor: plan.anchorAmountMinor }],
+    )[0];
+    expect(decAfter?.balanceMinor).toBe(400_000);
+
+    const novAfter = accountMonthlySummaries(
+      [account],
+      txs,
+      '2026-11',
+      [...anchors, { accountId: 'acc_a', month: '2026-12', amountMinor: plan.anchorAmountMinor }],
+    )[0];
+    expect(novAfter?.balanceMinor).toBe(350_000);
+  });
+
+  it('replaces an existing anchor in the same month rather than stacking it', () => {
+    const plan = planAccountBalanceCorrection(
+      account,
+      txs,
+      '2026-12',
+      400_000,
+      [...anchors, { accountId: 'acc_a', month: '2026-12', amountMinor: 50_000 }],
+    );
+
+    expect(plan.currentBalanceMinor).toBe(65_000);
+    expect(plan.adjustmentMinor).toBe(335_000);
+    expect(plan.anchorAmountMinor).toBe(385_000);
+  });
+
+  it('accounts for transfer legs when deriving the monthly anchor', () => {
+    const transferTxs = [
+      {
+        accountId: 'acc_a',
+        transferAccountId: 'acc_b',
+        type: 'transfer',
+        amountMinor: 40_000,
+        occurredOn: '2026-12-04',
+      },
+    ];
+    const sourcePlan = planAccountBalanceCorrection(
+      account,
+      transferTxs,
+      '2026-12',
+      60_000,
+    );
+    expect(sourcePlan).toMatchObject({
+      currentBalanceMinor: 60_000,
+      adjustmentMinor: 0,
+      anchorAmountMinor: 100_000,
+    });
+
+    const destinationPlan = planAccountBalanceCorrection(
+      { ...account, id: 'acc_b', openingBalanceMinor: 0 },
+      transferTxs,
+      '2026-12',
+      200_000,
+    );
+    expect(destinationPlan).toMatchObject({
+      currentBalanceMinor: 40_000,
+      adjustmentMinor: 160_000,
+      anchorAmountMinor: 160_000,
+    });
+  });
+
+  it('supports negative targets and rejects invalid amounts', () => {
+    const plan = planAccountBalanceCorrection(
+      account,
+      txs,
+      '2026-12',
+      -10_000,
+      anchors,
+    );
+    expect(plan.anchorAmountMinor).toBe(-25_000);
+    expect(() =>
+      planAccountBalanceCorrection(account, txs, '2026-12', 12.5, anchors),
+    ).toThrow('Enter a valid balance.');
   });
 });

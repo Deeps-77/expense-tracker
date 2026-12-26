@@ -227,6 +227,228 @@ export function computeAccountBalancesForMonth(
   );
 }
 
+export interface AccountMonthActivity {
+  accountId: string;
+  monthKey: string;
+  startingBalanceMinor: number;
+  /** Signed activity: income increases the balance. */
+  incomeMinor: number;
+  /** Signed activity: expenses decrease the balance. */
+  expenseMinor: number;
+  /** Signed activity: transfers into this account increase the balance. */
+  transfersInMinor: number;
+  /** Signed activity: transfers out of this account decrease the balance. */
+  transfersOutMinor: number;
+  /** Signed activity: investment outflows decrease the balance. */
+  investmentsMinor: number;
+  /** Signed activity: ledger adjustments increase the balance. */
+  adjustmentsMinor: number;
+  /** Sum of the signed activity rows above. */
+  netActivityMinor: number;
+  endingBalanceMinor: number;
+}
+
+interface ActivityTotals {
+  incomeMinor: number;
+  expenseMinor: number;
+  transfersInMinor: number;
+  transfersOutMinor: number;
+  investmentsMinor: number;
+  adjustmentsMinor: number;
+}
+
+function emptyActivityTotals(): ActivityTotals {
+  return {
+    incomeMinor: 0,
+    expenseMinor: 0,
+    transfersInMinor: 0,
+    transfersOutMinor: 0,
+    investmentsMinor: 0,
+    adjustmentsMinor: 0,
+  };
+}
+
+function addTransactionToActivity(
+  totals: ActivityTotals,
+  accountId: string,
+  tx: TrendTransactionLike,
+): void {
+  if (tx.accountId === accountId) {
+    switch (tx.type) {
+      case 'income':
+        totals.incomeMinor += tx.amountMinor;
+        break;
+      case 'expense':
+        totals.expenseMinor -= tx.amountMinor;
+        break;
+      case 'transfer':
+        totals.transfersOutMinor -= tx.amountMinor;
+        break;
+      case 'investment':
+        totals.investmentsMinor -= tx.amountMinor;
+        break;
+      case 'adjustment':
+        totals.adjustmentsMinor += tx.amountMinor;
+        break;
+      default:
+        // Match computeAccountBalancesForMonth: unknown outflows subtract.
+        totals.investmentsMinor -= tx.amountMinor;
+        break;
+    }
+  }
+
+  if (tx.type === 'transfer' && tx.transferAccountId === accountId) {
+    totals.transfersInMinor += tx.amountMinor;
+  }
+}
+
+function netActivityOf(totals: ActivityTotals): number {
+  return (
+    totals.incomeMinor +
+    totals.expenseMinor +
+    totals.transfersInMinor +
+    totals.transfersOutMinor +
+    totals.investmentsMinor +
+    totals.adjustmentsMinor
+  );
+}
+
+/**
+ * Signed activity for one account in one month. The starting balance is the
+ * carried-forward month-start balance (or that month's anchor), so
+ * `startingBalanceMinor + netActivityMinor === endingBalanceMinor`.
+ * Transfers are split into outgoing and incoming legs for this account.
+ */
+export function accountMonthActivity(
+  account: TrendAccountLike,
+  transactions: readonly TrendTransactionLike[],
+  monthKey: string,
+  openingBalances: readonly MonthlyOpeningBalanceLike[] = [],
+): AccountMonthActivity {
+  const balances = computeAccountBalancesForMonth(
+    [account],
+    transactions,
+    monthKey,
+    openingBalances,
+  );
+  const endingBalanceMinor =
+    balances.get(account.id) ?? account.openingBalanceMinor;
+  const anchor = latestAnchorsForMonth(openingBalances, monthKey).get(
+    account.id,
+  );
+  const basis = accountBalanceBasis(account, anchor, monthKey);
+  const totals = emptyActivityTotals();
+
+  for (const tx of transactions) {
+    if (tx.occurredOn.slice(0, 7) !== monthKey) {
+      continue;
+    }
+    if (!basis.countsTransaction(tx.occurredOn, monthKey)) {
+      continue;
+    }
+    addTransactionToActivity(totals, account.id, tx);
+  }
+
+  const netActivityMinor = netActivityOf(totals);
+  return {
+    accountId: account.id,
+    monthKey,
+    startingBalanceMinor: endingBalanceMinor - netActivityMinor,
+    ...totals,
+    netActivityMinor,
+    endingBalanceMinor,
+  };
+}
+
+export interface AccountBalancePoint {
+  monthKey: string;
+  balanceMinor: number;
+}
+
+/**
+ * Month-end balance history for a single account, using the same anchor-aware
+ * carry-forward rules as the account list and net-worth trend.
+ */
+export function accountBalanceTrend(
+  account: TrendAccountLike,
+  transactions: readonly TrendTransactionLike[],
+  monthKeys: readonly string[],
+  openingBalances: readonly MonthlyOpeningBalanceLike[] = [],
+): AccountBalancePoint[] {
+  return monthKeys.map((monthKey) => {
+    const balances = computeAccountBalancesForMonth(
+      [account],
+      transactions,
+      monthKey,
+      openingBalances,
+    );
+    return {
+      monthKey,
+      balanceMinor: balances.get(account.id) ?? 0,
+    };
+  });
+}
+
+export interface BalanceCorrectionPlan {
+  accountId: string;
+  monthKey: string;
+  currency: string;
+  currentBalanceMinor: number;
+  targetBalanceMinor: number;
+  /** target - current, shown as a preview in the correction sheet. */
+  adjustmentMinor: number;
+  /** Month-start anchor needed to make the month end at the target. */
+  anchorAmountMinor: number;
+}
+
+/**
+ * Plans a manual balance correction for `monthKey`. The new anchor is placed
+ * at the start of that month, so earlier months stay untouched and all of that
+ * month's activity is folded on top of it.
+ */
+export function planAccountBalanceCorrection(
+  account: TrendAccountLike,
+  transactions: readonly TrendTransactionLike[],
+  monthKey: string,
+  targetBalanceMinor: number,
+  openingBalances: readonly MonthlyOpeningBalanceLike[] = [],
+): BalanceCorrectionPlan {
+  if (!Number.isSafeInteger(targetBalanceMinor)) {
+    throw new Error('Enter a valid balance.');
+  }
+
+  const currentBalanceMinor =
+    computeAccountBalancesForMonth(
+      [account],
+      transactions,
+      monthKey,
+      openingBalances,
+    ).get(account.id) ?? account.openingBalanceMinor;
+
+  const monthTotals = emptyActivityTotals();
+  for (const tx of transactions) {
+    if (tx.occurredOn.slice(0, 7) === monthKey) {
+      addTransactionToActivity(monthTotals, account.id, tx);
+    }
+  }
+
+  const anchorAmountMinor =
+    targetBalanceMinor - netActivityOf(monthTotals);
+  if (!Number.isSafeInteger(anchorAmountMinor)) {
+    throw new Error('That balance is too large.');
+  }
+
+  return {
+    accountId: account.id,
+    monthKey,
+    currency: account.currency,
+    currentBalanceMinor,
+    targetBalanceMinor,
+    adjustmentMinor: targetBalanceMinor - currentBalanceMinor,
+    anchorAmountMinor,
+  };
+}
+
 /**
  * Net worth at the end of each requested month, per currency.
  *

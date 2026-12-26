@@ -1,6 +1,7 @@
 import type { Category } from '@/db/schema';
 import {
   deriveStatementBalanceAnchors,
+  isAppliedCorrectionUnchanged,
   parseAppliedBalanceCorrections,
 } from '@/features/statements/balanceCorrections';
 import {
@@ -301,5 +302,50 @@ describe('parseAppliedBalanceCorrections', () => {
     expect(
       parseAppliedBalanceCorrections(JSON.stringify({ pageCount: 2 })),
     ).toEqual([]);
+  });
+});
+
+describe('isAppliedCorrectionUnchanged', () => {
+  const correction = { appliedAmountMinor: 500_000 };
+  const importedAt = 10_000;
+
+  it('reverts an anchor that still matches what the import wrote', () => {
+    expect(
+      isAppliedCorrectionUnchanged(
+        correction,
+        { amountMinor: 500_000, deletedAt: null, updatedAt: importedAt },
+        importedAt,
+      ),
+    ).toBe(true);
+  });
+
+  it('leaves a manual correction alone even when its amount matches', () => {
+    expect(
+      isAppliedCorrectionUnchanged(
+        correction,
+        { amountMinor: 500_000, deletedAt: null, updatedAt: importedAt + 1 },
+        importedAt,
+      ),
+    ).toBe(false);
+  });
+
+  it('skips missing, deleted, or amount-changed anchors', () => {
+    expect(isAppliedCorrectionUnchanged(correction, null, importedAt)).toBe(
+      false,
+    );
+    expect(
+      isAppliedCorrectionUnchanged(
+        correction,
+        { amountMinor: 500_000, deletedAt: 12_000, updatedAt: importedAt },
+        importedAt,
+      ),
+    ).toBe(false);
+    expect(
+      isAppliedCorrectionUnchanged(
+        correction,
+        { amountMinor: 499_999, deletedAt: null, updatedAt: importedAt },
+        importedAt,
+      ),
+    ).toBe(false);
   });
 });

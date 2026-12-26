@@ -4,6 +4,7 @@ import {
   count,
   eq,
   isNull,
+  lt,
   max,
   or,
   sql,
@@ -18,8 +19,16 @@ import {
   transactions,
   type Account,
 } from '@/db/schema';
+import {
+  planAccountBalanceCorrection,
+  type BalanceCorrectionPlan,
+} from '@/features/accounts/balances';
 import { isCurrencyCode } from '@/lib/constants';
-import { currentMonthKey } from '@/lib/dates';
+import {
+  currentMonthKey,
+  isMonthKey,
+  nextMonthStart,
+} from '@/lib/dates';
 
 export type AccountType =
   | 'bank'
@@ -102,6 +111,15 @@ export interface AccountInput {
   openingBalanceMinor: number;
   openingBalanceDate?: string | null;
   creditLimitMinor?: number | null;
+}
+
+/** A live-queryable single account lookup (archived accounts included). */
+export function accountByIdQuery(id: string) {
+  return db
+    .select()
+    .from(accounts)
+    .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)))
+    .limit(1);
 }
 
 /** Accounts in display order, for pickers and settings screens. */
@@ -488,6 +506,123 @@ export async function setAccountOpeningBalanceForMonth(
         updatedAt: now,
       },
     });
+}
+
+/**
+ * Manually corrects an account's balance as of the end of `monthKey` by
+ * writing a month-start anchor. Transactions, earlier months, and any later
+ * anchors are untouched. The anchor's `updatedAt` is bumped past any earlier
+ * write so undoing an older statement import never rolls back this manual
+ * correction (even when the anchor amount happens to match the import).
+ */
+export async function correctAccountBalanceForMonth(
+  accountId: string,
+  monthKey: string,
+  targetBalanceMinor: number,
+): Promise<BalanceCorrectionPlan> {
+  if (!isMonthKey(monthKey)) {
+    throw new Error('Choose a valid month.');
+  }
+  if (!Number.isSafeInteger(targetBalanceMinor)) {
+    throw new Error('Enter a valid balance.');
+  }
+
+  return db.transaction(async (tx) => {
+    const [account] = await tx
+      .select({
+        id: accounts.id,
+        currency: accounts.currency,
+        openingBalanceMinor: accounts.openingBalanceMinor,
+        openingBalanceDate: accounts.openingBalanceDate,
+      })
+      .from(accounts)
+      .where(and(eq(accounts.id, accountId), isNull(accounts.deletedAt)))
+      .limit(1);
+
+    if (!account) {
+      throw new Error('This account no longer exists.');
+    }
+
+    const anchors = await tx
+      .select({
+        accountId: accountOpeningBalances.accountId,
+        month: accountOpeningBalances.month,
+        amountMinor: accountOpeningBalances.amountMinor,
+      })
+      .from(accountOpeningBalances)
+      .where(
+        and(
+          eq(accountOpeningBalances.accountId, accountId),
+          isNull(accountOpeningBalances.deletedAt),
+        ),
+      );
+
+    const txs = await tx
+      .select({
+        accountId: transactions.accountId,
+        transferAccountId: transactions.transferAccountId,
+        type: transactions.type,
+        amountMinor: transactions.amountMinor,
+        occurredOn: transactions.occurredOn,
+      })
+      .from(transactions)
+      .where(
+        and(
+          isNull(transactions.deletedAt),
+          or(
+            eq(transactions.accountId, accountId),
+            eq(transactions.transferAccountId, accountId),
+          ),
+          lt(transactions.occurredOn, nextMonthStart(monthKey)),
+        ),
+      );
+
+    const plan = planAccountBalanceCorrection(
+      account,
+      txs,
+      monthKey,
+      targetBalanceMinor,
+      anchors,
+    );
+
+    // Read even a soft-deleted row so a re-created anchor still gets a strictly
+    // newer timestamp than the previous write.
+    const [existing] = await tx
+      .select({ updatedAt: accountOpeningBalances.updatedAt })
+      .from(accountOpeningBalances)
+      .where(
+        and(
+          eq(accountOpeningBalances.accountId, accountId),
+          eq(accountOpeningBalances.month, monthKey),
+        ),
+      )
+      .limit(1);
+    const now = Math.max(Date.now(), (existing?.updatedAt ?? 0) + 1);
+
+    await tx
+      .insert(accountOpeningBalances)
+      .values({
+        id: `aob_${accountId}_${monthKey}`,
+        accountId,
+        month: monthKey,
+        amountMinor: plan.anchorAmountMinor,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [
+          accountOpeningBalances.accountId,
+          accountOpeningBalances.month,
+        ],
+        set: {
+          amountMinor: plan.anchorAmountMinor,
+          deletedAt: null,
+          updatedAt: now,
+        },
+      });
+
+    return plan;
+  });
 }
 
 export async function softDeleteAccountOpeningBalanceForMonth(

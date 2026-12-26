@@ -68,6 +68,32 @@ export function parseAppliedBalanceCorrections(
   }
 }
 
+export interface AppliedCorrectionAnchorState {
+  amountMinor: number;
+  deletedAt: number | null;
+  updatedAt: number;
+}
+
+/**
+ * True when an anchor still matches exactly what a statement import wrote and
+ * has not been modified since. A manual balance correction bumps `updatedAt`
+ * after the import, so undoing the import must leave that correction alone
+ * even if the anchor amount happens to be the same.
+ */
+export function isAppliedCorrectionUnchanged(
+  correction: Pick<AppliedBalanceCorrection, 'appliedAmountMinor'>,
+  current: AppliedCorrectionAnchorState | null | undefined,
+  importCreatedAt: number,
+): boolean {
+  if (!current || current.deletedAt != null) {
+    return false;
+  }
+  if (current.amountMinor !== correction.appliedAmountMinor) {
+    return false;
+  }
+  return current.updatedAt <= importCreatedAt;
+}
+
 /**
  * Converts statement opening/closing balances into optional month-start
  * anchors for an account:
