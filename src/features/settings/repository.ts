@@ -27,6 +27,10 @@ export async function setSetting(key: string, value: string): Promise<void> {
     .onConflictDoUpdate({ target: settings.key, set: { value } });
 }
 
+export async function deleteSetting(key: string): Promise<void> {
+  await db.delete(settings).where(eq(settings.key, key));
+}
+
 export async function getCurrencySetting(): Promise<CurrencyCode> {
   const value = await getSetting(CURRENCY_SETTING_KEY);
   return isCurrencyCode(value) ? value : DEFAULT_CURRENCY;
