@@ -56,6 +56,8 @@ All deletes are soft (`deleted_at`), so nothing is physically removed — that k
 
 ## Optional Google Drive setup
 
+For a full walkthrough with CLI commands and troubleshooting, see [`docs/google-drive-backup-setup.md`](docs/google-drive-backup-setup.md).
+
 Google Drive backup is disabled gracefully until a Google OAuth Web Client ID is present at bundle time. No `google-services.json` or Google Services Gradle plugin is required on Android; the app passes the Web Client ID explicitly to native Google Sign-In.
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project and enable the **Google Drive API**.
