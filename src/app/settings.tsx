@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 
+import { useAppLock } from '@/features/appLock/AppLockProvider';
 import { formatReminderTime } from '@/features/reminders/reminder';
 import { useReminderSettings } from '@/features/reminders/useReminderSettings';
 import { useCurrency } from '@/features/settings/useCurrency';
@@ -17,13 +18,15 @@ import { colors, radius, spacing, typography } from '@/ui/theme';
 
 const INFO_ROWS = [
   { label: 'Storage', value: 'On device · SQLite' },
-  { label: 'Sync', value: 'Not enabled' },
   { label: 'Version', value: Constants.expoConfig?.version ?? '1.0.0' },
 ] as const;
 
 export default function SettingsScreen() {
   const currency = useCurrency();
   const reminder = useReminderSettings();
+  const appLock = useAppLock();
+  const appLockValue =
+    appLock.pinLength === null ? 'Off' : `On · ${appLock.pinLength} digits`;
 
   return (
     <ScrollView
@@ -136,6 +139,7 @@ export default function SettingsScreen() {
             onPress={() => router.push('/categories')}
             style={({ pressed }) => [
               styles.row,
+              styles.rowDivider,
               pressed && styles.rowPressed,
             ]}>
             <View style={styles.rowLead}>
@@ -151,6 +155,37 @@ export default function SettingsScreen() {
                 <Text style={styles.hint}>Add, rename, or remove</Text>
               </View>
             </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`App lock: ${appLockValue}. Tap to manage.`}
+            onPress={() => router.push('/app-lock')}
+            style={({ pressed }) => [
+              styles.row,
+              pressed && styles.rowPressed,
+            ]}>
+            <View style={styles.rowLead}>
+              <View style={styles.iconCircle}>
+                <Ionicons
+                  name="lock-closed-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.label}>App lock</Text>
+                <Text style={styles.hint}>
+                  Optional PIN privacy gate on this device
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.value}>{appLockValue}</Text>
             <Ionicons
               name="chevron-forward"
               size={18}
@@ -200,6 +235,7 @@ export default function SettingsScreen() {
             onPress={() => router.push('/export')}
             style={({ pressed }) => [
               styles.row,
+              styles.rowDivider,
               pressed && styles.rowPressed,
             ]}>
             <View style={styles.rowLead}>
@@ -223,9 +259,39 @@ export default function SettingsScreen() {
               color={colors.textMuted}
             />
           </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Google Drive backup"
+            onPress={() => router.push('/google-drive-backup')}
+            style={({ pressed }) => [
+              styles.row,
+              pressed && styles.rowPressed,
+            ]}>
+            <View style={styles.rowLead}>
+              <View style={styles.iconCircle}>
+                <Ionicons
+                  name="cloud-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.label}>Google Drive backup</Text>
+                <Text style={styles.hint}>
+                  Optional backup and restore
+                </Text>
+              </View>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
         </View>
 
-        <Text style={styles.sectionLabel}>Data</Text>
+        <Text style={styles.sectionLabel}>Statements</Text>
         <View style={styles.card}>
           <Pressable
             accessibilityRole="button"
@@ -297,9 +363,9 @@ export default function SettingsScreen() {
         </View>
 
         <Text style={styles.footnote}>
-          Data stays on this device. The schema already uses client-generated
-          UUIDs and soft deletes, so cloud sync can be added later without a
-          migration.
+          Data stays on this device unless you back it up to Google Drive. App
+          lock is a privacy gate on this device only; it does not encrypt local
+          files or Google Drive backups.
         </Text>
       </ScrollView>
   );

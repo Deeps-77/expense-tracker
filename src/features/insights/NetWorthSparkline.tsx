@@ -13,6 +13,9 @@ export interface NetWorthSparklinePoint {
 interface NetWorthSparklineProps {
   points: readonly NetWorthSparklinePoint[];
   currency: string;
+  /** Accessibility label prefix; defaults to "Net worth". */
+  title?: string;
+  emptyText?: string;
 }
 
 const WIDTH = 320;
@@ -23,11 +26,14 @@ const PADDING = 10;
  * A small line chart of month-end net worth for one currency. Values are
  * scaled to the visible range with padding; a single point renders as a dot.
  */
-export function NetWorthSparkline({ points, currency }: NetWorthSparklineProps) {
+export function NetWorthSparkline({
+  points,
+  currency,
+  title = 'Net worth',
+  emptyText = 'No account history yet.',
+}: NetWorthSparklineProps) {
   if (points.length === 0) {
-    return (
-      <Text style={styles.emptyText}>No account history yet.</Text>
-    );
+    return <Text style={styles.emptyText}>{emptyText}</Text>;
   }
 
   const values = points.map((point) => point.netMinor);
@@ -53,7 +59,7 @@ export function NetWorthSparkline({ points, currency }: NetWorthSparklineProps) 
   const last = points[points.length - 1];
   const changeMinor = last.netMinor - first.netMinor;
 
-  const accessibilityLabel = `Net worth. Now ${formatMoneyMinor(
+  const accessibilityLabel = `${title}. Now ${formatMoneyMinor(
     last.netMinor,
     currency,
   )}. ${changeMinor >= 0 ? 'Up' : 'Down'} ${formatMoneyMinor(

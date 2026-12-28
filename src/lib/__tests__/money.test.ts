@@ -1,6 +1,7 @@
 import {
   formatAmountInput,
   formatMoneyMinor,
+  formatSignedMoneyMinor,
   parseAmountToMinor,
 } from '../money';
 
@@ -80,5 +81,13 @@ describe('formatAmountInput', () => {
         amountMinor: minor,
       });
     }
+  });
+});
+
+describe('formatSignedMoneyMinor', () => {
+  it('always shows a sign for non-zero activity amounts', () => {
+    expect(formatSignedMoneyMinor(1234, 'USD', 'en-US')).toBe('+$12.34');
+    expect(formatSignedMoneyMinor(-1234, 'USD', 'en-US')).toBe('-$12.34');
+    expect(formatSignedMoneyMinor(0, 'USD', 'en-US')).toBe('$0.00');
   });
 });

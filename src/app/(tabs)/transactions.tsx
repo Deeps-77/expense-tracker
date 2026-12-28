@@ -1,6 +1,6 @@
 import Ionicons from '@/ui/Ionicons';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -19,9 +19,11 @@ import { accountsQuery } from '@/features/accounts/repository';
 import { AddEntryFab } from '@/ui/AddEntryFab';
 import {
   hasActiveFilters,
+  parseTransactionRouteParams,
   SORT_OPTIONS,
   TYPE_FILTERS,
   typesForFilter,
+  type TransactionRoutePreset,
   type TransactionSort,
   type TypeFilter,
 } from '@/features/transactions/filters';
@@ -45,12 +47,59 @@ interface TransactionSection {
 }
 
 export default function TransactionsScreen() {
-  const [monthKey, setMonthKey] = useState(() => currentMonthKey());
+  const routeParams = useLocalSearchParams<{
+    month?: string;
+    accountId?: string;
+    categoryId?: string;
+    type?: string;
+    scope?: string;
+  }>();
+  const routeMonth =
+    typeof routeParams.month === 'string' ? routeParams.month : '';
+  const routeAccountId =
+    typeof routeParams.accountId === 'string' ? routeParams.accountId : '';
+  const routeCategoryId =
+    typeof routeParams.categoryId === 'string' ? routeParams.categoryId : '';
+  const routeType =
+    typeof routeParams.type === 'string' ? routeParams.type : '';
+  const routeScope =
+    typeof routeParams.scope === 'string' ? routeParams.scope : '';
+
+  const preset = parseTransactionRouteParams({
+    month: routeMonth,
+    accountId: routeAccountId,
+    categoryId: routeCategoryId,
+    type: routeType,
+  });
+  // Deep-link presets (e.g. an account detail's "View all") mount the tab
+  // with that account/month context. `scope` lets the same preset reset the
+  // filters after the user changed them in between visits.
+  const routeKey = [
+    routeScope,
+    routeMonth,
+    routeAccountId,
+    routeCategoryId,
+    routeType,
+  ].join('|');
+
+  return <TransactionsContent key={routeKey} preset={preset} />;
+}
+
+function TransactionsContent({ preset }: { preset: TransactionRoutePreset }) {
+  const [monthKey, setMonthKey] = useState(
+    () => preset.monthKey ?? currentMonthKey(),
+  );
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
-  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>(
+    () => (preset.categoryId ? [preset.categoryId] : []),
+  );
+  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>(() =>
+    preset.accountId ? [preset.accountId] : [],
+  );
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>(
+    () => preset.typeFilter ?? 'all',
+  );
   const [allMonths, setAllMonths] = useState(false);
   const [sortBy, setSortBy] = useState<TransactionSort>('date_desc');
   const [filtersOpen, setFiltersOpen] = useState(false);

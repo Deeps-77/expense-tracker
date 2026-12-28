@@ -987,6 +987,12 @@ describe('parseStatementFile', () => {
       amountMinor: 150000,
       type: 'income',
     });
+    expect(autoResult.balances).toEqual({
+      periodStart: '2026-12-03',
+      periodEnd: '2026-12-05',
+      openingBalanceMinor: 3091028,
+      closingBalanceMinor: 3037028,
+    });
 
     const prep = await preparePdfImport(
       pdfBytes(),
@@ -1019,6 +1025,7 @@ describe('parseStatementFile', () => {
       amountMinor: 150000,
       type: 'income',
     });
+    expect(mapped.balances).toEqual(autoResult.balances);
   });
 
   it('throws an actionable error when the PDF runtime cannot open a file', async () => {

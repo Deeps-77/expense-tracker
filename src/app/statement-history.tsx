@@ -12,11 +12,13 @@ import {
   View,
 } from 'react-native';
 
+import { parseAppliedBalanceCorrections } from '@/features/statements/balanceCorrections';
 import {
   statementImportsQuery,
   undoStatementImport,
   type StatementImportListItem,
 } from '@/features/statements/repository';
+import { formatMonthLabel } from '@/lib/dates';
 import { colors, radius, spacing, typography } from '@/ui/theme';
 
 const FORMAT_LABELS: Record<StatementImportListItem['format'], string> = {
@@ -36,12 +38,19 @@ function formatImportedAt(epochMs: number): string {
 }
 
 function ImportRow({ item }: { item: StatementImportListItem }) {
+  const balanceCorrections = parseAppliedBalanceCorrections(item.diagnostics);
+  const balanceNote =
+    balanceCorrections.length > 0
+      ? ` Balance corrections for ${balanceCorrections
+          .map((correction) => formatMonthLabel(correction.month))
+          .join(', ')} will also be reverted.`
+      : '';
   const confirmUndo = () => {
     Alert.alert(
       'Undo this import?',
       `The ${item.importedCount} ${
         item.importedCount === 1 ? 'entry' : 'entries'
-      } added from “${item.fileName}” will be deleted, including any edits made after the import. This cannot be undone.`,
+      } added from “${item.fileName}” will be deleted, including any edits made after the import.${balanceNote} This cannot be undone.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -121,6 +130,14 @@ function ImportRow({ item }: { item: StatementImportListItem }) {
           </View>
         ) : null}
       </View>
+
+      {balanceCorrections.length > 0 ? (
+        <Text style={styles.balanceNote}>
+          {`Balances updated: ${balanceCorrections
+            .map((correction) => formatMonthLabel(correction.month))
+            .join(', ')}`}
+        </Text>
+      ) : null}
 
       {item.importedCount > 0 ? (
         <Pressable
@@ -314,6 +331,12 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     textTransform: 'uppercase',
     letterSpacing: 0.4,
+  },
+  balanceNote: {
+    marginTop: spacing.sm,
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.primary,
   },
   undoButton: {
     marginTop: spacing.md,

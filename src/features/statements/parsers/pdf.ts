@@ -4,10 +4,12 @@ import {
 import type {
   PdfParseDiagnostics,
   RawStatementRow,
+  StatementBalanceHints,
 } from '@/features/statements/types';
 
 import {
   buildPdfLines,
+  extractPdfStatementHints,
   parsePositionedPages,
   type PdfTextPage,
 } from './pdfLayout';
@@ -23,11 +25,24 @@ const AMOUNT_TOKEN_REGEX =
  * usable column coordinates.
  */
 export function parsePdfTextLines(lines: readonly string[]): RawStatementRow[] {
-  const staged: { amountRaw: string; dateRaw: string; description: string }[] = [];
+  const staged: {
+    amountRaw: string;
+    dateRaw: string;
+    description: string;
+    balanceRaw?: string;
+  }[] = [];
 
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) {
+      continue;
+    }
+    // Summary rows are captured as balance hints, never as transactions.
+    if (
+      /\b(?:opening|closing)\s+balance\b|\b(?:brought|carried)\s+forward\b/i.test(
+        trimmed,
+      )
+    ) {
       continue;
     }
 
@@ -65,12 +80,17 @@ export function parsePdfTextLines(lines: readonly string[]): RawStatementRow[] {
       amountMatches.length >= 2
         ? amountMatches[amountMatches.length - 2]
         : amountMatches[amountMatches.length - 1];
+    const balanceRaw =
+      amountMatches.length >= 2
+        ? amountMatches[amountMatches.length - 1][0].trim()
+        : undefined;
 
     const firstAmountIndex = amountMatches[0].index ?? rest.length;
     const description = rest.slice(0, firstAmountIndex).trim();
 
     staged.push({
       amountRaw: chosen[0].trim(),
+      balanceRaw,
       dateRaw,
       description: description || 'PDF statement item',
     });
@@ -113,17 +133,20 @@ export function parsePdfPages(pages: readonly PdfTextPage[]): {
   rows: RawStatementRow[];
   extractedLineCount: number;
   diagnostics: PdfParseDiagnostics;
+  hints: StatementBalanceHints;
 } {
   const lines = pages
     .flatMap((page) => buildPdfLines(page.items))
     .map((line) => line.text)
     .filter((text) => text.trim().length > 0);
+  const hints = extractPdfStatementHints(pages);
 
   const positioned = parsePositionedPages(pages);
   if (positioned.rows !== null && positioned.rows.length > 0) {
     return {
       diagnostics: positioned.diagnostics,
       extractedLineCount: lines.length,
+      hints,
       rows: positioned.rows,
     };
   }
@@ -140,6 +163,7 @@ export function parsePdfPages(pages: readonly PdfTextPage[]): {
       ],
     },
     extractedLineCount: lines.length,
+    hints,
     rows: fallbackRows,
   };
 }

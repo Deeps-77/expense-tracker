@@ -1,9 +1,12 @@
 import {
+  extractStatementPeriod,
+  parseBalanceMinor,
   parseStatementDate,
 } from '@/features/statements/normalizer';
 import type {
   PdfParseDiagnostics,
   RawStatementRow,
+  StatementBalanceHints,
 } from '@/features/statements/types';
 
 export interface PdfTextItem {
@@ -1142,6 +1145,85 @@ function scoreCandidates(
   return Math.round(Math.max(0, Math.min(1, score)) * 100) / 100;
 }
 
+const OPENING_BALANCE_LABEL =
+  /\b(?:opening\s+balance|brought\s+forward|balance\s+b\/?f)\b/i;
+const CLOSING_BALANCE_LABEL =
+  /\b(?:closing\s+balance|carried\s+forward|balance\s+c\/?f)\b/i;
+
+function balanceAmountFromLine(line: PdfLine): number | null {
+  const amounts: { x: number; value: number }[] = [];
+  for (const cell of line.cells) {
+    const value = parseBalanceMinor(cell.text);
+    if (value != null) {
+      amounts.push({ x: cell.x, value });
+    }
+  }
+  if (amounts.length > 0) {
+    amounts.sort((a, b) => a.x - b.x);
+    return amounts[amounts.length - 1].value;
+  }
+
+  // Some PDFs merge the label and amount into one text item.
+  const text = normalizeText(line.text);
+  const trailing =
+    /([-+]?\(?(?:₹|INR|RS\.?)?\s*\d[\d,]*(?:\.\d{1,2})?\)?(?:\s*(?:CR|DR))?)\s*$/i.exec(
+      text,
+    );
+  if (!trailing) {
+    return null;
+  }
+  const token = trailing[1];
+  if (!/[.,₹$€£]|(?:INR|RS|CR|DR)/i.test(token)) {
+    return null;
+  }
+  return parseBalanceMinor(token);
+}
+
+/**
+ * Finds statement-level opening/closing balance rows and the covered period
+ * from positioned PDF text. Summary rows are never emitted as transactions.
+ */
+export function extractPdfStatementHints(
+  pages: readonly PdfTextPage[],
+): StatementBalanceHints {
+  const lines = pages.flatMap((page) => buildPdfLines(page.items));
+  const hints: StatementBalanceHints = {};
+  const period = extractStatementPeriod(
+    lines.map((line) => line.text).join('\n'),
+  );
+  if (period.periodStart) hints.periodStart = period.periodStart;
+  if (period.periodEnd) hints.periodEnd = period.periodEnd;
+
+  for (const line of lines) {
+    const firstCellText = line.cells[0]?.text.trim() ?? '';
+    const hasDate = line.cells.some((cell) => findDateMatch(cell.text) != null);
+    const text = line.text;
+    const isOpening =
+      OPENING_BALANCE_LABEL.test(text) &&
+      (!hasDate || OPENING_BALANCE_LABEL.test(firstCellText));
+    const isClosing =
+      CLOSING_BALANCE_LABEL.test(text) &&
+      (!hasDate || CLOSING_BALANCE_LABEL.test(firstCellText));
+    if (!isOpening && !isClosing) {
+      continue;
+    }
+    if (isOpening && isClosing) {
+      continue;
+    }
+    const amount = balanceAmountFromLine(line);
+    if (amount == null) {
+      continue;
+    }
+    if (isOpening && hints.openingBalanceMinor == null) {
+      hints.openingBalanceMinor = amount;
+    } else if (isClosing && hints.closingBalanceMinor == null) {
+      hints.closingBalanceMinor = amount;
+    }
+  }
+
+  return hints;
+}
+
 export interface PdfPositionedParseResult {
   rows: RawStatementRow[] | null;
   diagnostics: PdfParseDiagnostics;
@@ -1272,6 +1354,9 @@ export function parsePositionedPages(
   const rows = candidates.map((candidate) => {
     const classification = classifications.get(candidate) ?? 'debit';
     return {
+      balanceRaw: candidate.balance
+        ? normalizeText(candidate.balance.cell.text)
+        : undefined,
       creditRaw:
         classification === 'credit'
           ? normalizeText(candidate.transaction.cell.text)

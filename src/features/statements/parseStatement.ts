@@ -20,7 +20,10 @@ import {
   type PdfColumnMapping,
   type PdfColumnTemplate,
 } from '@/features/statements/parsers/pdfColumns';
-import type { PdfTextPage } from '@/features/statements/parsers/pdfLayout';
+import {
+  extractPdfStatementHints,
+  type PdfTextPage,
+} from '@/features/statements/parsers/pdfLayout';
 import type {
   ParsedStatement,
   StatementFormat,
@@ -87,12 +90,13 @@ export async function parseStatementFile(
 
   if (format === 'csv') {
     const text = input.textContent ?? '';
-    const rows = parseCsvStatement(text);
+    const { rows, hints } = parseCsvStatement(text);
     return normalizeStatementRows(
       rows,
       'csv',
       existingCategories,
       defaultCurrency,
+      hints,
     );
   }
 
@@ -101,12 +105,13 @@ export async function parseStatementFile(
   }
 
   if (format === 'excel') {
-    const rows = parseExcelStatement(input.bytes);
+    const { rows, hints } = parseExcelStatement(input.bytes);
     return normalizeStatementRows(
       rows,
       'excel',
       existingCategories,
       defaultCurrency,
+      hints,
     );
   }
 
@@ -121,7 +126,7 @@ export async function parseStatementFile(
     );
   }
 
-  const { rows, extractedLineCount, diagnostics } = parsePdfPages(pages);
+  const { rows, extractedLineCount, diagnostics, hints } = parsePdfPages(pages);
   if (extractedLineCount === 0) {
     throw new Error(
       'No selectable text was found in this PDF. Scanned image PDFs cannot be parsed offline—try exporting a CSV or Excel statement instead.',
@@ -129,7 +134,13 @@ export async function parseStatementFile(
   }
 
   return {
-    ...normalizeStatementRows(rows, 'pdf', existingCategories, defaultCurrency),
+    ...normalizeStatementRows(
+      rows,
+      'pdf',
+      existingCategories,
+      defaultCurrency,
+      hints,
+    ),
     pdfDiagnostics: diagnostics,
   };
 }
@@ -164,8 +175,15 @@ export function statementFromPdfMapping(
   diagnostics?: ParsedStatement['pdfDiagnostics'],
 ): ParsedStatement {
   const rows = buildRowsFromMapping(pages, clusters, mapping);
+  const hints = extractPdfStatementHints(pages);
   return {
-    ...normalizeStatementRows(rows, 'pdf', existingCategories, defaultCurrency),
+    ...normalizeStatementRows(
+      rows,
+      'pdf',
+      existingCategories,
+      defaultCurrency,
+      hints,
+    ),
     pdfDiagnostics: diagnostics,
   };
 }
@@ -188,7 +206,7 @@ export async function preparePdfImport(
   }
 
   const clusters = buildColumnClusters(pages);
-  const { rows, extractedLineCount, diagnostics } = parsePdfPages(pages);
+  const { rows, extractedLineCount, diagnostics, hints } = parsePdfPages(pages);
   if (extractedLineCount === 0) {
     throw new Error(
       'No selectable text was found in this PDF. Scanned image PDFs cannot be parsed offline—try exporting a CSV or Excel statement instead.',
@@ -196,7 +214,13 @@ export async function preparePdfImport(
   }
 
   const autoStatement: ParsedStatement = {
-    ...normalizeStatementRows(rows, 'pdf', existingCategories, defaultCurrency),
+    ...normalizeStatementRows(
+      rows,
+      'pdf',
+      existingCategories,
+      defaultCurrency,
+      hints,
+    ),
     pdfDiagnostics: diagnostics,
   };
 
@@ -287,6 +311,7 @@ export async function preparePdfImportWithAiFallback(
       'pdf',
       existingCategories,
       defaultCurrency,
+      extractPdfStatementHints(prep.pages),
     );
     if (aiNormalized.expenses.length === 0) {
       return {
@@ -301,6 +326,9 @@ export async function preparePdfImportWithAiFallback(
 
     const aiStatement: ParsedStatement = {
       ...aiNormalized,
+      ...(aiNormalized.balances == null && prep.statement.balances != null
+        ? { balances: prep.statement.balances }
+        : {}),
       pdfDiagnostics: prep.statement.pdfDiagnostics,
     };
 

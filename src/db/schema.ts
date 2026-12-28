@@ -295,6 +295,8 @@ export const settings = sqliteTable('settings', {
 });
 
 export type Account = typeof accounts.$inferSelect;
+export type AccountOpeningBalance =
+  typeof accountOpeningBalances.$inferSelect;
 export type Category = typeof categories.$inferSelect;
 export type Transaction = typeof transactions.$inferSelect;
 export type BudgetLimit = typeof budgetLimits.$inferSelect;

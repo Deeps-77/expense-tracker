@@ -19,13 +19,16 @@ import {
 import { categoriesQuery } from '@/features/categories/repository';
 import { accountsQuery } from '@/features/accounts/repository';
 import { useCurrency } from '@/features/settings/useCurrency';
+import { isLlmConfigured } from '@/features/llm/configSchema';
+import { categorizeExpensesWithAi } from '@/features/statements/aiCategorizer';
+import { deriveStatementBalanceAnchors } from '@/features/statements/balanceCorrections';
 import { ColumnMapper } from '@/features/statements/components/ColumnMapper';
 import {
   detectStatementFormat,
   parseStatementFile,
-  preparePdfImportWithAiFallback,
+  preparePdfImport,
   statementFromPdfMapping,
-  type PdfAiImportPreparation,
+  type PdfImportPreparation,
 } from '@/features/statements/parseStatement';
 import {
   buildRowsFromMapping,
@@ -71,15 +74,15 @@ export default function ImportStatementScreen() {
   const [error, setError] = useState<string | null>(null);
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [pdfPreparation, setPdfPreparation] =
-    useState<PdfAiImportPreparation | null>(null);
-  const [extractionSource, setExtractionSource] = useState<'ai' | 'template'>(
-    'template',
-  );
+    useState<PdfImportPreparation | null>(null);
+  const [aiCategorizing, setAiCategorizing] = useState(false);
+  const [aiCategoryStatus, setAiCategoryStatus] = useState<string | null>(null);
   const [columnMapping, setColumnMapping] = useState<
     Record<string, PdfColumnRole>
   >({});
   const [showMapping, setShowMapping] = useState(false);
   const [applyingMapping, setApplyingMapping] = useState(false);
+  const [applyStatementBalances, setApplyStatementBalances] = useState(false);
 
   const selectedExpenses = useMemo(
     () => expenses.filter((item) => item.selected),
@@ -102,6 +105,7 @@ export default function ImportStatementScreen() {
       setPdfPreparation(null);
       setColumnMapping({});
       setShowMapping(false);
+      setApplyStatementBalances(false);
       setError(
         'Account changed. Choose the statement file again for this account.',
       );
@@ -142,6 +146,19 @@ export default function ImportStatementScreen() {
   );
 
   const pdfDiagnostics = parsed?.pdfDiagnostics ?? null;
+  const detectedBalances = parsed?.balances ?? null;
+  const balanceAnchors = useMemo(
+    () =>
+      deriveStatementBalanceAnchors(detectedBalances, {
+        isLiability: activeAccount?.isLiability ?? false,
+      }),
+    [detectedBalances, activeAccount?.isLiability],
+  );
+  const showBalanceOption =
+    parsed != null &&
+    expenses.length > 0 &&
+    detectedBalances != null &&
+    balanceAnchors.length > 0;
 
   const mappingPreviewRows = useMemo(() => {
     if (!pdfPreparation || !showMapping) return [];
@@ -152,29 +169,57 @@ export default function ImportStatementScreen() {
     );
   }, [pdfPreparation, showMapping, columnMapping]);
 
-  const switchToTemplateFallback = () => {
-    if (!pdfPreparation) return;
-    const fallback = pdfPreparation.fallbackStatement;
-    setExtractionSource('template');
-    setParsed(fallback);
-    setExpenses(fallback.expenses);
-    setError(
-      fallback.expenses.length === 0
-        ? 'No transaction rows could be extracted automatically. Map the columns below.'
-        : null,
-    );
-    if (fallback.expenses.length === 0) {
-      setShowMapping(true);
-    }
-  };
+  const runAiCategorization = async (
+    targetExpenses: readonly ExtractedExpense[],
+    manualTrigger: boolean,
+  ) => {
+    if (aiCategorizing || targetExpenses.length === 0) return;
 
-  const switchToAiResult = () => {
-    if (!pdfPreparation?.aiStatement) return;
-    setExtractionSource('ai');
-    setShowMapping(false);
-    setParsed(pdfPreparation.aiStatement);
-    setExpenses(pdfPreparation.aiStatement.expenses);
-    setError(null);
+    const llmConfig = await (await import('@/features/llm/config'))
+      .loadLlmConfig()
+      .catch(() => null);
+    if (!llmConfig || !isLlmConfigured(llmConfig)) {
+      if (manualTrigger) {
+        setAiCategoryStatus(
+          'Set up Ollama or an AI server in Settings → Local LLM first.',
+        );
+      }
+      return;
+    }
+
+    setAiCategorizing(true);
+    if (manualTrigger) {
+      setAiCategoryStatus(null);
+    }
+    try {
+      const result = await categorizeExpensesWithAi(
+        targetExpenses,
+        existingCategories,
+        { llmConfig },
+      );
+      setExpenses(result.expenses);
+      if (result.updatedCount > 0) {
+        setAiCategoryStatus(
+          `AI categorized ${result.updatedCount} ${
+            result.updatedCount === 1 ? 'entry' : 'entries'
+          }.`,
+        );
+      } else if (manualTrigger) {
+        setAiCategoryStatus(
+          'No additional entries could be matched — tap any category pill to adjust.',
+        );
+      }
+    } catch (reason: unknown) {
+      if (manualTrigger) {
+        setAiCategoryStatus(
+          reason instanceof Error
+            ? `AI categorization failed: ${reason.message}`
+            : 'AI categorization failed — tap any category pill to adjust.',
+        );
+      }
+    } finally {
+      setAiCategorizing(false);
+    }
   };
 
   const openMappingPanel = () => {
@@ -220,7 +265,8 @@ export default function ImportStatementScreen() {
         importCurrency,
         parsed?.pdfDiagnostics,
       );
-      setExtractionSource('template');
+      setAiCategoryStatus(null);
+      setApplyStatementBalances(false);
       setParsed(statement);
       setExpenses(statement.expenses);
       setShowMapping(false);
@@ -268,6 +314,7 @@ export default function ImportStatementScreen() {
         setParsed(null);
         setPdfPreparation(null);
         setShowMapping(false);
+        setApplyStatementBalances(false);
         setExpenses([]);
         setError(
           'Unsupported file format. Choose a PDF, Excel (.xlsx/.xls), or CSV file.',
@@ -277,6 +324,8 @@ export default function ImportStatementScreen() {
 
       setLoading(true);
       setFileName(asset.name);
+      setApplyStatementBalances(false);
+      setAiCategoryStatus(null);
 
       const content = await readPickedAsset(asset, format);
       let statement;
@@ -284,7 +333,7 @@ export default function ImportStatementScreen() {
         const templates = await loadPdfTemplates(activeAccount?.id).catch(
           () => [],
         );
-        const prep = await preparePdfImportWithAiFallback(
+        const prep = await preparePdfImport(
           content.bytes,
           existingCategories,
           importCurrency,
@@ -292,19 +341,16 @@ export default function ImportStatementScreen() {
         );
         statement = prep.statement;
         setPdfPreparation(prep);
-        setExtractionSource(prep.extractionSource);
         setColumnMapping(prep.mapping);
         const diag = statement.pdfDiagnostics;
         setShowMapping(
-          prep.extractionSource === 'template' &&
-            prep.template == null &&
+          prep.template == null &&
             (statement.expenses.length === 0 ||
               !diag?.headerFound ||
               diag.confidence < 0.6),
         );
       } else {
         setPdfPreparation(null);
-        setExtractionSource('template');
         setShowMapping(false);
         statement = await parseStatementFile(
           {
@@ -317,7 +363,6 @@ export default function ImportStatementScreen() {
         );
       }
 
-      setExtractionSource('template');
       setParsed(statement);
       setExpenses(statement.expenses);
 
@@ -325,6 +370,8 @@ export default function ImportStatementScreen() {
         setError(
           'No transaction rows could be extracted. Check that the statement has Date and Amount/Debit columns.',
         );
+      } else {
+        void runAiCategorization(statement.expenses, false);
       }
     } catch (reason: unknown) {
       setError(
@@ -411,8 +458,13 @@ export default function ImportStatementScreen() {
           rowCount: expenses.length,
           parserSkippedRows: parsed.skippedRows,
           diagnostics: parsed.pdfDiagnostics,
+          balanceAnchors: applyStatementBalances ? balanceAnchors : undefined,
         },
       );
+      const balancePart =
+        result.appliedBalanceCount > 0
+          ? ` Statement ${result.appliedBalanceCount === 1 ? 'balance was' : 'balances were'} updated for the selected month-start${result.appliedBalanceCount === 1 ? '' : 's'}.`
+          : '';
       const catPart =
         result.createdCategoriesCount > 0
           ? ` and created ${result.createdCategoriesCount} ${
@@ -437,7 +489,7 @@ export default function ImportStatementScreen() {
         result.importedCount > 0 ? 'Statement imported' : 'No new entries',
         `Added ${result.importedCount} ${
           result.importedCount === 1 ? 'entry' : 'entries'
-        }${countPart} to ${activeAccount.name}${catPart}.${duplicatePart}`,
+        }${countPart} to ${activeAccount.name}${catPart}.${duplicatePart}${balancePart}`,
         [
           { text: 'Done', onPress: () => router.back() },
           {
@@ -671,55 +723,119 @@ export default function ImportStatementScreen() {
                   </Text>
                 ) : null}
 
-                {pdfPreparation && parsed.format === 'pdf' ? (
-                  <View style={styles.pdfSourceSection}>
-                    {extractionSource === 'ai' ? (
-                      <View style={styles.pdfSourceRow}>
-                        <Text style={styles.pdfSourceBadge}>
-                          {`AI (${pdfPreparation.aiModel ?? 'LLM'})`}
-                        </Text>
-                        <Pressable
-                          accessibilityRole="button"
-                          onPress={switchToTemplateFallback}
-                          hitSlop={8}>
-                          <Text style={styles.adjustColumnsText}>
-                            Use template mapping instead
-                          </Text>
-                        </Pressable>
-                      </View>
+                <View style={styles.aiCategorizeSection}>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={aiCategorizing || importing}
+                    onPress={() => {
+                      void runAiCategorization(expenses, true);
+                    }}
+                    style={({ pressed }) => [
+                      styles.aiCategorizeButton,
+                      pressed && styles.aiCategorizePressed,
+                      aiCategorizing && styles.aiCategorizeDisabled,
+                    ]}>
+                    {aiCategorizing ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={colors.primary}
+                      />
                     ) : (
-                      <>
-                        {pdfPreparation.aiFallbackReason ? (
-                          <Text style={styles.fallbackHint}>
-                            {`AI skipped (${pdfPreparation.aiFallbackReason}) — using template mapping.`}
-                          </Text>
-                        ) : null}
-                        <View style={styles.pdfSourceRow}>
-                          <Pressable
-                            accessibilityRole="button"
-                            onPress={openMappingPanel}
-                            hitSlop={8}>
-                            <Text style={styles.adjustColumnsText}>
-                              {pdfPreparation.template
-                                ? `Template “${pdfPreparation.template.name}” applied — Adjust columns`
-                                : 'Adjust columns'}
-                            </Text>
-                          </Pressable>
-                          {pdfPreparation.aiStatement ? (
-                            <Pressable
-                              accessibilityRole="button"
-                              onPress={switchToAiResult}
-                              hitSlop={8}>
-                              <Text style={styles.adjustColumnsText}>
-                                Switch to AI
-                              </Text>
-                            </Pressable>
-                          ) : null}
-                        </View>
-                      </>
+                      <Ionicons
+                        name="sparkles-outline"
+                        size={16}
+                        color={colors.primary}
+                      />
                     )}
-                  </View>
+                    <Text style={styles.aiCategorizeLabel}>
+                      {aiCategorizing
+                        ? 'Categorizing with AI…'
+                        : 'Auto-categorize with AI'}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {aiCategoryStatus ? (
+                  <Text style={styles.aiStatusText}>{aiCategoryStatus}</Text>
                 ) : null}
+
+                {pdfPreparation && parsed.format === 'pdf' ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={openMappingPanel}
+                    hitSlop={8}>
+                    <Text style={styles.adjustColumnsText}>
+                      {pdfPreparation.template
+                        ? `Template “${pdfPreparation.template.name}” applied — Adjust columns`
+                        : 'Adjust columns'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+
+            {showBalanceOption && detectedBalances ? (
+              <View style={styles.balanceCard}>
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: applyStatementBalances }}
+                  onPress={() => setApplyStatementBalances((prev) => !prev)}
+                  style={styles.balanceToggleRow}>
+                  <Ionicons
+                    name={applyStatementBalances ? 'checkbox' : 'square-outline'}
+                    size={22}
+                    color={
+                      applyStatementBalances ? colors.primary : colors.textMuted
+                    }
+                  />
+                  <View style={styles.balanceToggleBody}>
+                    <Text style={styles.balanceTitle}>
+                      Apply statement balances
+                    </Text>
+                    <Text style={styles.fallbackHint}>
+                      Optional. Start {activeAccount?.name ?? 'the account'}{' '}
+                      from the balance(s) printed on this statement instead of
+                      carrying forward the current balances. Useful when
+                      importing a previous month’s statement.
+                    </Text>
+                  </View>
+                </Pressable>
+
+                {detectedBalances.periodStart || detectedBalances.periodEnd ? (
+                  <Text style={styles.balanceMeta}>
+                    {`Statement period: ${
+                      detectedBalances.periodStart
+                        ? formatDayLabel(detectedBalances.periodStart)
+                        : '…'
+                    } – ${
+                      detectedBalances.periodEnd
+                        ? formatDayLabel(detectedBalances.periodEnd)
+                        : '…'
+                    }`}
+                  </Text>
+                ) : null}
+
+                {balanceAnchors.map((anchor) => (
+                  <View
+                    key={`${anchor.kind}-${anchor.month}`}
+                    style={styles.balanceRow}>
+                    <Text style={styles.balanceRowLabel}>
+                      {`${formatMonthLabel(anchor.month)} starting balance`}
+                    </Text>
+                    <Text style={styles.balanceRowAmount}>
+                      {formatMoneyMinor(
+                        anchor.amountMinor,
+                        activeAccount?.currency ?? importCurrency,
+                      )}
+                    </Text>
+                  </View>
+                ))}
+
+                <Text style={styles.fallbackHint}>
+                  {applyStatementBalances
+                    ? 'These month-start balances will be saved when entries are imported. You can remove them later from the account.'
+                    : 'Current account balances will not be changed.'}
+                </Text>
               </View>
             ) : null}
           </View>
@@ -1140,31 +1256,90 @@ const styles = StyleSheet.create({
     fontSize: typography.body,
     fontWeight: '700',
   },
-  pdfSourceSection: {
+  aiCategorizeSection: {
     marginTop: spacing.xs,
     gap: spacing.xs,
   },
-  pdfSourceRow: {
+  aiCategorizeButton: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
+    alignSelf: 'flex-start',
+    gap: spacing.xs,
+    backgroundColor: colors.primarySoft,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    borderRadius: radius.pill,
   },
-  pdfSourceBadge: {
-    fontSize: 11,
+  aiCategorizePressed: {
+    opacity: 0.75,
+  },
+  aiCategorizeDisabled: {
+    opacity: 0.6,
+  },
+  aiCategorizeLabel: {
+    fontSize: typography.caption,
     fontWeight: '700',
     color: colors.primary,
-    backgroundColor: colors.primarySoft,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    borderRadius: radius.pill,
+  },
+  aiStatusText: {
+    marginTop: spacing.xs,
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.primary,
   },
   adjustColumnsText: {
     fontSize: typography.caption,
     fontWeight: '600',
     color: colors.primary,
     marginTop: spacing.xs,
+  },
+  balanceCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  balanceToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
+  balanceToggleBody: {
+    flex: 1,
+    gap: spacing.xs,
+  },
+  balanceTitle: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  balanceMeta: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
+  },
+  balanceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radius.md,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
+  balanceRowLabel: {
+    flex: 1,
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  balanceRowAmount: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
   },
   diagnosticsCard: {
     backgroundColor: colors.surface,

@@ -82,6 +82,25 @@ export function formatMoneyMinor(
 }
 
 /**
+ * Formats a signed amount for activity rows, always showing the sign for
+ * non-zero values (e.g. "+$12.50" / "-$12.50").
+ */
+export function formatSignedMoneyMinor(
+  amountMinor: number,
+  currency: string,
+  locale?: string,
+): string {
+  const formatted = formatMoneyMinor(Math.abs(amountMinor), currency, locale);
+  if (amountMinor > 0) {
+    return `+${formatted}`;
+  }
+  if (amountMinor < 0) {
+    return `-${formatted}`;
+  }
+  return formatted;
+}
+
+/**
  * Formats integer minor units for an editable amount field (no currency
  * symbol or grouping), e.g. 1234 → "12.34". Round-trips through
  * `parseAmountToMinor`.

@@ -1,9 +1,11 @@
 import * as XLSX from 'xlsx/dist/xlsx.full.min.js';
 
-import { extractRowsFromTable } from '@/features/statements/normalizer';
-import type { RawStatementRow } from '@/features/statements/types';
+import {
+  extractTableData,
+  type StatementTableData,
+} from '@/features/statements/normalizer';
 
-export function parseExcelStatement(bytes: Uint8Array): RawStatementRow[] {
+export function parseExcelStatement(bytes: Uint8Array): StatementTableData {
   const workbook = XLSX.read(bytes, { type: 'array' });
 
   for (const sheetName of workbook.SheetNames) {
@@ -16,11 +18,11 @@ export function parseExcelStatement(bytes: Uint8Array): RawStatementRow[] {
       defval: '',
     });
 
-    const rows = extractRowsFromTable(table);
-    if (rows.length > 0) {
-      return rows;
+    const data = extractTableData(table);
+    if (data.rows.length > 0) {
+      return data;
     }
   }
 
-  return [];
+  return { hints: {}, rows: [] };
 }
